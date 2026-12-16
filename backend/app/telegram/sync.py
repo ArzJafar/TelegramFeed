@@ -8,6 +8,7 @@ duplicate prevention, edited-message updates, grouped media, and FloodWait.
 import asyncio
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import select
@@ -26,6 +27,9 @@ from app.telegram.message_normalizer import normalize_message
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+# MIME types we are willing to store/download.
+ALLOWED_MIME_PREFIXES = ("image/", "video/", "audio/")
 
 
 class SyncService:
@@ -93,6 +97,10 @@ class SyncService:
                             is_read=False,
                         )
                     )
+                    # link media and download it
+                    if data["media_type"] and data["file_id"]:
+                        await self._upsert_media_reference(post, data, channel.id)
+                        await self._ensure_media_file(post, data, channel.id)
                     inserted += 1
                 else:
                     # Update edited messages only if changed
@@ -179,6 +187,58 @@ class SyncService:
             self.session.add(media)
             await self.session.flush()
         post.media_file_id = media.id
+
+    async def _ensure_media_file(self, post: Post, data: dict, channel_id: int) -> None:
+        """Download media to disk (if enabled) and record metadata.
+
+        Respects media_enabled and the size limit. Does not download huge files.
+        """
+        if not settings.media_enabled or not data.get("media_type") or not data.get("file_id"):
+            return
+        mime = data.get("mime_type") or ""
+        if not mime.startswith(ALLOWED_MIME_PREFIXES):
+            return
+        media = await self.session.get(Media, post.media_file_id) if post.media_file_id else None
+        if media is None:
+            media = Media(
+                file_id=data["file_id"],
+                original_name=data.get("original_name"),
+                mime_type=mime or None,
+                storage_path="",
+                channel_id=channel_id,
+            )
+            self.session.add(media)
+            await self.session.flush()
+            post.media_file_id = media.id
+        # Skip download if already stored
+        if media.storage_path:
+            return
+        try:
+            client = await telegram_client.get_client()
+            entity = await client.get_entity(channel_id)
+            message = await client.get_messages(entity, ids=data["message_id"])
+            if not message:
+                return
+            msg = message[0] if isinstance(message, list) else message
+            if not msg or not msg.media:
+                return
+            media_root = Path(settings.media_root)
+            media_dir = media_root / str(channel_id)
+            media_dir.mkdir(parents=True, exist_ok=True)
+            ext = (mime.split("/")[-1] or "bin")[:10]
+            dest = media_dir / f"{data['message_id']}.{ext}"
+            await client.download_media(msg.media, file=str(dest))
+            size = dest.stat().st_size if dest.exists() else 0
+            if size > settings.media_max_size_mb * 1024 * 1024:
+                # Too large: remove and skip storing
+                dest.unlink(missing_ok=True)
+                return
+            media.storage_path = str(dest.relative_to(media_root))
+            media.size_bytes = size
+            media.mime_type = mime
+            await self.session.commit()
+        except Exception as exc:
+            logger.warning("Media download failed for %s/%s: %s", channel_id, data["message_id"], exc)
 
     async def _upsert_sync_state(self, channel_id: int, fetched: int, inserted: int, updated: int) -> None:
         result = await self.session.execute(
