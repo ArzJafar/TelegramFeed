@@ -173,6 +173,26 @@ Restore: recreate containers, restore DB dump, restore volumes, re-run migration
 
 The session file is a secret — backups must be access-restricted and encrypted if stored off-host.
 
+Verified: `pg_dump -Fc` → `pg_restore` into a fresh database restores all schema tables and the
+Alembic version (see `backup-restore` CI job). Example:
+
+```bash
+docker compose exec db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/backup.dump
+docker compose cp db:/tmp/backup.dump ./backup.dump
+# restore:
+docker compose exec -T db pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists < backup.dump
+```
+
+## 7b. Worker lifecycle & recovery
+
+The `worker` container polls the `sync_jobs` table for pending jobs and executes them with Telethon.
+- Jobs move `pending -> running -> ok|failed` with timestamps and an error message.
+- If the worker restarts, pending jobs remain in the queue and are picked up on the next start
+  (no job is lost); a `reconcile` job covers missed messages.
+- The API never holds the Telegram connection; only the worker does, so multiple API replicas are safe.
+- See `tests/test_worker_lifecycle.py` (job processing + restart resume) and the CI job that runs it
+  against a real PostgreSQL service.
+
 ## 8. Upgrade Procedure
 
 1. `git pull` (new image tag).

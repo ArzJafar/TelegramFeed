@@ -145,3 +145,16 @@ Security: `pip-audit` or `safety`; Dependabot.
 - Frontend components + stores tested.
 - No test requires a real Telegram account by default.
 - Deployment tests pass on a clean Linux host with Docker.
+
+## 2b. Real PostgreSQL & Worker Lifecycle (M10)
+
+When `TEST_DATABASE_URL` is set, `tests/test_pg_integration.py` migrates a fresh PostgreSQL
+database via Alembic and runs the full API flow (setup/login/category/feed/Persian search/
+read/bookmark) against it, asserting the schema is migrated. `tests/test_worker_lifecycle.py`
+verifies the sync-job queue: a pending job moves to a terminal status when the worker processes
+it, and a subsequent pass ("restart") consumes a newly enqueued job. Both run in the `backend`
+CI job against a PostgreSQL service container, and a dedicated `backup-restore` job validates
+`pg_dump`/`pg_restore` into a fresh database (>=10 tables).
+
+`tests/test_iframe_csp.py` (M9) verifies CSP `frame-ancestors` (default `'none'`/DENY vs a
+trusted origin) and CORS origin parsing.

@@ -3,10 +3,12 @@ import { computed, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
 import { useFeedStore } from "@/stores/feed"
+import { useToastStore } from "@/stores/toast"
 
 const router = useRouter()
 const auth = useAuthStore()
 const feed = useFeedStore()
+const toast = useToastStore()
 
 const navOpen = ref(true)
 const lang = ref<"en" | "fa">("en")
@@ -63,8 +65,9 @@ onMounted(() => {
           :key="item.name"
           @click="go(item.name)"
           class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-800"
+          :aria-label="(isRtl ? item.labelFa : item.label)"
         >
-          <span class="text-base">{{ item.icon }}</span>
+          <span class="text-base" aria-hidden="true">{{ item.icon }}</span>
           <span v-if="navOpen">{{ isRtl ? item.labelFa : item.label }}</span>
         </button>
       </nav>
@@ -124,6 +127,24 @@ onMounted(() => {
       <main class="min-h-0 flex-1 overflow-y-auto">
         <router-view />
       </main>
+    </div>
+
+    <!-- Toast notifications -->
+    <div class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" dir="ltr">
+      <div
+        v-for="t in toast.toasts"
+        :key="t.id"
+        class="pointer-events-auto min-w-[220px] rounded-lg border px-4 py-2 text-sm shadow-lg"
+        :class="{
+          'border-green-500/40 bg-green-900/90 text-green-100': t.type === 'success',
+          'border-red-500/40 bg-red-900/90 text-red-100': t.type === 'error',
+          'border-surface-600 bg-surface-800 text-surface-100': t.type === 'info',
+        }"
+        role="status"
+        aria-live="polite"
+      >
+        {{ t.message }}
+      </div>
     </div>
   </div>
 </template>
