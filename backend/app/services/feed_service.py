@@ -1,0 +1,143 @@
+"""Feed service."""
+
+from datetime import datetime
+from typing import Optional, Tuple
+
+from sqlalchemy import desc, func, select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.bookmark import Bookmark
+from app.models.channel import Channel
+from app.models.post import Post
+from app.models.reading_state import ReadingState
+
+
+class FeedService:
+    def __init__(self, session: AsyncSession, user_id: int):
+        self.session = session
+        self.user_id = user_id
+
+    async def get_feed(
+        self,
+        *,
+        page: int,
+        page_size: int,
+        channel_id: Optional[int] = None,
+        category_id: Optional[int] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+        is_read: Optional[bool] = None,
+        bookmarked: Optional[bool] = None,
+        search: Optional[str] = None,
+        sort: str = "-sent_at",
+    ) -> Tuple[list, int]:
+        query = select(Post).join(Channel, Channel.id == Post.channel_id)
+
+        if channel_id is not None:
+            query = query.where(Post.channel_id == channel_id)
+        if category_id is not None:
+            query = query.where(Channel.category_id == category_id)
+        if start_date is not None:
+            query = query.where(Post.sent_at >= start_date)
+        if end_date is not None:
+            query = query.where(Post.sent_at <= end_date)
+
+        # Deleted posts excluded
+        query = query.where(Post.deleted_at.is_(None))
+
+        # Read/unread filter
+        if is_read is not None:
+            subq = select(ReadingState.channel_id, ReadingState.message_id).where(
+                ReadingState.user_id == self.user_id,
+                ReadingState.is_read.is_(True),
+            )
+            if is_read:
+                query = query.where(tuple_(Post.channel_id, Post.message_id).in_(subq))
+            else:
+                query = query.where(tuple_(Post.channel_id, Post.message_id).not_in(subq))
+
+        # Bookmarked filter
+        if bookmarked is not None:
+            subq = select(Bookmark.channel_id, Bookmark.message_id).where(
+                Bookmark.user_id == self.user_id
+            )
+            if bookmarked:
+                query = query.where(tuple_(Post.channel_id, Post.message_id).in_(subq))
+            else:
+                query = query.where(tuple_(Post.channel_id, Post.message_id).not_in(subq))
+
+        # Search (simple ILIKE on content; FTS handled in search service)
+        if search:
+            query = query.where(Post.content.ilike(f"%{search}%"))
+
+        # Sorting
+        order_col = Post.sent_at
+        if sort.startswith("-"):
+            order_col = desc(getattr(Post, sort.lstrip("-"), Post.sent_at))
+        else:
+            order_col = getattr(Post, sort, Post.sent_at)
+        query = query.order_by(order_col, Post.channel_id, Post.message_id)
+
+        # Count
+        count_query = select(func.count()).select_from(query.subquery())
+        total = (await self.session.execute(count_query)).scalar_one()
+
+        # Pagination
+        offset = (page - 1) * page_size
+        query = query.offset(offset).limit(page_size)
+
+        result = await self.session.execute(query)
+        posts = result.scalars().all()
+
+        # Attach channel info + read/bookmark state
+        channel_ids = {p.channel_id for p in posts}
+        channels_result = await self.session.execute(
+            select(Channel).where(Channel.id.in_(channel_ids))
+        )
+        channels = {c.id: c for c in channels_result.scalars().all()}
+
+        # read state
+        read_result = await self.session.execute(
+            select(ReadingState.channel_id, ReadingState.message_id, ReadingState.is_read).where(
+                ReadingState.user_id == self.user_id,
+                ReadingState.channel_id.in_(channel_ids),
+            )
+        )
+        read_map = {(r.channel_id, r.message_id): r.is_read for r in read_result.all()}
+
+        # bookmark state
+        bm_result = await self.session.execute(
+            select(Bookmark.channel_id, Bookmark.message_id).where(Bookmark.user_id == self.user_id)
+        )
+        bm_set = {(b.channel_id, b.message_id) for b in bm_result.all()}
+
+        items = []
+        for p in posts:
+            ch = channels.get(p.channel_id)
+            items.append(
+                {
+                    "channel_id": p.channel_id,
+                    "message_id": p.message_id,
+                    "grouped_id": p.grouped_id,
+                    "sent_at": p.sent_at,
+                    "content": p.content,
+                    "content_preview": p.content[:200],
+                    "media_type": p.media_type,
+                    "media": None,
+                    "views": p.views,
+                    "forwards": p.forwards,
+                    "replies": p.replies,
+                    "is_read": read_map.get((p.channel_id, p.message_id), False),
+                    "is_bookmarked": (p.channel_id, p.message_id) in bm_set,
+                    "tg_link": p.tg_link,
+                    "channel": {
+                        "id": ch.id if ch else p.channel_id,
+                        "title": ch.title if ch else "",
+                        "username": ch.username if ch else None,
+                        "category_name": None,
+                    },
+                }
+            )
+
+        pages = (total + page_size - 1) // page_size if page_size else 0
+        return items, total, pages

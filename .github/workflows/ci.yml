@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: telegramfeed
+          POSTGRES_PASSWORD: telegramfeed
+          POSTGRES_DB: telegramfeed_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U telegramfeed -d telegramfeed_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with: {python-version: ${{ env.PYTHON_VERSION }}}
+      - name: Install dependencies
+        run: |
+          cd backend
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio httpx ruff aiosqlite
+      - name: Lint
+        run: cd backend && ruff check && ruff format --check
+      - name: Run tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed_test
+        run: cd backend && pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with: {node-version: "20", cache: "npm"}
+      - name: Install dependencies
+        run: cd frontend && npm ci
+      - name: Lint
+        run: cd frontend && npm run lint
+      - name: Type check
+        run: cd frontend && npx vue-tsc --noEmit
+      - name: Tests
+        run: cd frontend && npm run test
+      - name: Build
+        run: cd frontend && npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose config
+        run: docker compose config -q
+      - name: Build image
+        run: docker build -t telegramfeed:test -f backend/Dockerfile .
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with: {python-version: ${{ env.PYTHON_VERSION }}}
+      - name: Dependency vulnerability scan
+        run: |
+          cd backend
+          pip install --upgrade pip
+          pip install pip-audit || true
+          pip-audit -r pyproject.toml || true
