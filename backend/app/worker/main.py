@@ -1,0 +1,235 @@
+"""Background worker entrypoint.
+
+Owns the single Telethon connection. Polls sync_jobs, claims due jobs with a
+lease, runs them through TelegramSyncService, and handles retries/backoff,
+FloodWait deferral, and stale-lease recovery. Also schedules due auto-sync
+jobs for sync_auto channels.
+"""
+
+import asyncio
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import or_, select, update
+
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.models.channel import Channel
+from app.models.sync_job import SyncJob
+from app.telegram.sync import SyncService as TelegramSyncService
+
+settings = get_settings()
+logger = logging.getLogger("telegramfeed.worker")
+
+LEASE_SECONDS = 600  # job lease length
+BACKOFF_BASE_SECONDS = 5
+RECONCILE_EVERY_SECONDS = 60 * 60  # periodic full reconcile
+
+
+def _backoff_seconds(attempts: int) -> int:
+    return min(BACKOFF_BASE_SECONDS * (2 ** max(attempts - 1, 0)), 3600)
+
+
+async def _recover_stale_leases(session) -> int:
+    """Reset running jobs whose lease expired back to pending."""
+    now = datetime.now(timezone.utc)
+    result = await session.execute(
+        update(SyncJob)
+        .where(
+            SyncJob.status == "running",
+            or_(SyncJob.lease_until.is_(None), SyncJob.lease_until <= now),
+        )
+        .values(status="pending", lease_until=None, lease_owner=None, started_at=None)
+    )
+    await session.commit()
+    return result.rowcount or 0
+
+
+async def _claim_due_job(session):
+    """Atomically claim the oldest due pending job. Returns the job or None."""
+    now = datetime.now(timezone.utc)
+    result = await session.execute(
+        select(SyncJob)
+        .where(
+            SyncJob.status == "pending",
+            or_(SyncJob.run_after.is_(None), SyncJob.run_after <= now),
+            or_(SyncJob.lease_until.is_(None), SyncJob.lease_until <= now),
+        )
+        .order_by(SyncJob.created_at.asc())
+        .limit(1)
+    )
+    job = result.scalars().first()
+    if job is None:
+        return None
+    # Re-claim only if still pending (another worker may have taken it).
+    lease_owner = str(uuid.uuid4())
+    lease_until = now + timedelta(seconds=LEASE_SECONDS)
+    upd = await session.execute(
+        update(SyncJob)
+        .where(SyncJob.id == job.id, SyncJob.status == "pending")
+        .values(
+            status="running",
+            started_at=now,
+            lease_until=lease_until,
+            lease_owner=lease_owner,
+            attempts=(SyncJob.attempts + 1),
+        )
+    )
+    await session.commit()
+    if upd.rowcount == 0:
+        return None
+    job.status = "running"
+    job.started_at = now
+    job.lease_until = lease_until
+    job.lease_owner = lease_owner
+    job.attempts = (job.attempts or 0) + 1
+    return job
+
+
+async def _enqueue_auto_sync(session, now: datetime) -> int:
+    """Enqueue a sync job for each due sync_auto channel that has no pending/running job."""
+    result = await session.execute(
+        select(Channel).where(Channel.is_enabled.is_(True), Channel.sync_auto.is_(True))
+    )
+    channels = result.scalars().all()
+    interval = max(settings.sync_interval_seconds, 60)
+    enqueued = 0
+    for ch in channels:
+        due = ch.last_sync_at is None or (
+            now - (ch.last_sync_at or now)
+        ).total_seconds() >= interval
+        if not due:
+            continue
+        existing = await session.execute(
+            select(SyncJob).where(
+                SyncJob.channel_id == ch.id,
+                SyncJob.status.in_(["pending", "running"]),
+            ).limit(1)
+        )
+        if existing.scalar_one_or_none() is not None:
+            continue
+        session.add(
+            SyncJob(
+                channel_id=ch.id,
+                mode="auto",
+                status="pending",
+                requested_by="scheduler",
+                max_attempts=5,
+            )
+        )
+        enqueued += 1
+    if enqueued:
+        await session.commit()
+    return enqueued
+
+
+async def _maybe_enqueue_reconcile(session, now: datetime, state: dict) -> None:
+    """Enqueue a periodic full reconcile if idle and due."""
+    last = state.get("last_reconcile")
+    if last is None or (now - last).total_seconds() >= RECONCILE_EVERY_SECONDS:
+        existing = await session.execute(
+            select(SyncJob).where(SyncJob.mode == "reconcile", SyncJob.status.in_(["pending", "running"])).limit(1)
+        )
+        if existing.scalar_one_or_none() is None:
+            session.add(SyncJob(mode="reconcile", status="pending", requested_by="scheduler", max_attempts=3))
+            await session.commit()
+            state["last_reconcile"] = now
+
+
+async def _run_job(job: SyncJob) -> None:
+    async with SessionLocal() as session:
+        # Re-read in this session
+        result = await session.get(SyncJob, job.id)
+        if result is None:
+            return
+        job = result
+
+        sync_service = TelegramSyncService(session)
+        now = datetime.now(timezone.utc)
+
+        try:
+            if job.mode == "reconcile" or job.channel_id is None:
+                stats = await sync_service.reconcile_all(limit_per_channel=settings.sync_history_limit)
+                result.status = "ok"
+                result.error = None
+            else:
+                channel = await session.get(Channel, job.channel_id)
+                if channel is None:
+                    result.status = "failed"
+                    result.error = "Channel not found"
+                    result.finished_at = now
+                    await session.commit()
+                    return
+                stats = await sync_service.sync_channel(channel)
+                status = stats.get("status")
+                if status == "ok":
+                    result.status = "ok"
+                    result.error = None
+                elif status == "rate_limited":
+                    # Defer the job until after the flood wait.
+                    flood_until = stats.get("flood_wait_until")
+                    result.status = "pending"
+                    result.finished_at = None
+                    result.lease_until = None
+                    result.lease_owner = None
+                    if flood_until:
+                        result.run_after = flood_until
+                    else:
+                        result.run_after = now + timedelta(seconds=60)
+                else:
+                    # Permanent/error: retry with backoff or give up.
+                    if job.attempts >= job.max_attempts:
+                        result.status = "failed"
+                    else:
+                        result.status = "pending"
+                        result.finished_at = None
+                        result.lease_until = None
+                        result.lease_owner = None
+                        result.run_after = now + timedelta(seconds=_backoff_seconds(job.attempts))
+
+            result.finished_at = result.finished_at or now
+            await session.commit()
+            logger.info(
+                "Sync job %s finished: mode=%s status=%s attempts=%s",
+                job.id, job.mode, result.status, job.attempts,
+            )
+        except Exception as exc:
+            logger.exception("Sync job %s failed: %s", job.id, exc)
+            job.status = "failed"
+            job.error = str(exc)[:1000]
+            job.finished_at = datetime.now(timezone.utc)
+            await session.commit()
+
+
+async def worker_loop() -> None:
+    logger.info(
+        "TelegramFeed worker started; interval=%ss lease=%ss",
+        settings.sync_interval_seconds,
+        LEASE_SECONDS,
+    )
+    state = {"last_reconcile": None}
+    while True:
+        try:
+            async with SessionLocal() as session:
+                recovered = await _recover_stale_leases(session)
+                if recovered:
+                    logger.info("Recovered %s stale lease(s)", recovered)
+                enqueued = await _enqueue_auto_sync(session, datetime.now(timezone.utc))
+                await _maybe_enqueue_reconcile(session, datetime.now(timezone.utc), state)
+
+                job = await _claim_due_job(session)
+                if job is not None:
+                    await _run_job(job)
+                    continue
+            if enqueued == 0:
+                await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Worker loop error")
+            await asyncio.sleep(5)
+
+
+if __name__ == "__main__":
+    asyncio.run(worker_loop())

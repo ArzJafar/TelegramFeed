@@ -1,0 +1,110 @@
+# TelegramFeed — Docker Compose
+#
+# Single-server deployment: API + worker + PostgreSQL + migration step.
+# No Redis, MinIO, or Elasticsearch required.
+#
+#   cp .env.example .env   # fill in API_ID, API_HASH, SECRET_KEY, ...
+#   docker compose up -d --build
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-telegramfeed}:${POSTGRES_PASSWORD:-change_me_in_production}@db:5432/${POSTGRES_DB:-telegramfeed}
+  API_ID: ${API_ID}
+  API_HASH: ${API_HASH}
+  SESSION_NAME: ${SESSION_NAME:-telegramfeed_session}
+  SESSION_PATH: /data/session
+  MEDIA_ROOT: /data/media
+  SECRET_KEY: ${SECRET_KEY}
+  APP_BASE_PATH: ${APP_BASE_PATH:-/}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+  TRUSTED_EMBED_ORIGINS: ${TRUSTED_EMBED_ORIGINS}
+  CORS_ORIGINS: ${CORS_ORIGINS}
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-300}
+  SYNC_HISTORY_LIMIT: ${SYNC_HISTORY_LIMIT:-200}
+  MEDIA_ENABLED: ${MEDIA_ENABLED:-true}
+  MEDIA_MAX_SIZE_MB: ${MEDIA_MAX_SIZE_MB:-50}
+  SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-Lax}
+
+services:
+  db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: telegramfeed-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-telegramfeed}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production}
+      POSTGRES_DB: ${POSTGRES_DB:-telegramfeed}
+    volumes:
+      - telegramfeed_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  migrate:
+    image: telegramfeed-backend:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    # Wait for PostgreSQL to accept connections, then apply migrations.
+    # Self-retrying so it works with any Compose implementation (not just ones
+    # that honor depends_on: service_healthy / service_completed_successfully).
+    entrypoint: ["sh", "/app/docker-wait-migrate.sh"]
+    command: ["alembic", "upgrade", "head"]
+    environment: &migrate-env
+      <<: *backend-env
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-telegramfeed}:${POSTGRES_PASSWORD:-change_me_in_production}@db:5432/${POSTGRES_DB:-telegramfeed}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: telegramfeed-backend:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: telegramfeed-api
+    environment: *backend-env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - telegramfeed_media:/data/media
+      - telegramfeed_session:/data/session
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    image: telegramfeed-backend:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: telegramfeed-worker
+    entrypoint: ["python", "-m", "app.worker.main"]
+    environment: *backend-env
+    volumes:
+      - telegramfeed_media:/data/media
+      - telegramfeed_session:/data/session
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  telegramfeed_db_data:
+  telegramfeed_media:
+  telegramfeed_session:
