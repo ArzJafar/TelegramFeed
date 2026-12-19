@@ -52,11 +52,19 @@ class SyncService:
         # Resolve entity via telegram_id/username (never the surrogate id).
         telegram_identity = channel.username or channel.telegram_id
         if telegram_identity is None:
-            logger.error("Channel not resolvable: no telegram_id/username (channel_id=%s)", channel.id)
+            logger.error(
+                "Channel not resolvable: no telegram_id/username (channel_id=%s)", channel.id
+            )
             await self.channel_service.set_sync_state(
                 channel.id, last_sync_status="error", last_sync_error="unresolved channel"
             )
-            return {"channel_id": channel.id, "fetched": 0, "inserted": 0, "updated": 0, "status": "error"}
+            return {
+                "channel_id": channel.id,
+                "fetched": 0,
+                "inserted": 0,
+                "updated": 0,
+                "status": "error",
+            }
         try:
             entity = await client.get_entity(telegram_identity)
         except ValueError as exc:
@@ -64,7 +72,13 @@ class SyncService:
             await self.channel_service.set_sync_state(
                 channel.id, last_sync_status="error", last_sync_error=str(exc)
             )
-            return {"channel_id": channel.id, "fetched": 0, "inserted": 0, "updated": 0, "status": "error"}
+            return {
+                "channel_id": channel.id,
+                "fetched": 0,
+                "inserted": 0,
+                "updated": 0,
+                "status": "error",
+            }
 
         # Update channel metadata
         channel.title = getattr(entity, "title", channel.title) or channel.title
@@ -101,7 +115,8 @@ class SyncService:
                 last_message_id = max(last_message_id, post_data["message_id"])
 
                 existing = await self.session.get(
-                    Post, {"channel_id": post_data["channel_id"], "message_id": post_data["message_id"]}
+                    Post,
+                    {"channel_id": post_data["channel_id"], "message_id": post_data["message_id"]},
                 )
                 if existing is None:
                     post = Post(**post_data)
@@ -146,9 +161,7 @@ class SyncService:
             wait = exc.seconds
             flood_until = datetime.now(timezone.utc) + timedelta(seconds=min(wait, 86400))
             logger.warning("FloodWait: channel %s deferred until %s", channel.id, flood_until)
-            await self._mark_rate_limited(
-                channel.id, flood_until, f"FloodWait: wait {wait}s"
-            )
+            await self._mark_rate_limited(channel.id, flood_until, f"FloodWait: wait {wait}s")
             return {
                 "channel_id": channel.id,
                 "fetched": fetched,
@@ -237,7 +250,9 @@ class SyncService:
         if media.storage_path:
             return
         if telegram_identity is None:
-            logger.warning("Cannot download media: no telegram identity (channel_id=%s)", channel_id)
+            logger.warning(
+                "Cannot download media: no telegram identity (channel_id=%s)", channel_id
+            )
             return
         try:
             client = await telegram_client.get_client()
@@ -264,9 +279,13 @@ class SyncService:
             media.mime_type = mime
             await self.session.commit()
         except Exception as exc:
-            logger.warning("Media download failed for %s/%s: %s", channel_id, data["message_id"], exc)
+            logger.warning(
+                "Media download failed for %s/%s: %s", channel_id, data["message_id"], exc
+            )
 
-    async def _upsert_sync_state(self, channel_id: int, fetched: int, inserted: int, updated: int) -> None:
+    async def _upsert_sync_state(
+        self, channel_id: int, fetched: int, inserted: int, updated: int
+    ) -> None:
         result = await self.session.execute(
             select(SynchronizationState).where(SynchronizationState.channel_id == channel_id)
         )
@@ -314,9 +333,7 @@ class SyncService:
 
     async def reconcile_all(self, limit_per_channel: int = 200) -> dict:
         """Reconcile all enabled channels (re-fetch recent window to catch missed edits/deletes)."""
-        result = await self.session.execute(
-            select(Channel).where(Channel.is_enabled.is_(True))
-        )
+        result = await self.session.execute(select(Channel).where(Channel.is_enabled.is_(True)))
         channels = result.scalars().all()
         total_inserted = 0
         total_updated = 0

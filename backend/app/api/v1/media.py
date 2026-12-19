@@ -30,7 +30,7 @@ def _resolve_safe_path(root: Path, relative: str) -> Path:
 async def get_media(
     file_id: str,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     """Serve a stored media file to an authenticated user."""
     settings = get_settings()

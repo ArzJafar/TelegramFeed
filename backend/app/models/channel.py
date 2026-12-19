@@ -33,7 +33,9 @@ class Channel(Base):
     )
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
-    username: Mapped[Optional[str]] = mapped_column(String(255), unique=True, index=True, nullable=True)
+    username: Mapped[Optional[str]] = mapped_column(
+        String(255), unique=True, index=True, nullable=True
+    )
     url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     category_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"), nullable=True, index=True
@@ -58,8 +60,12 @@ class Channel(Base):
     )
 
     category: Mapped[Optional["Category"]] = relationship(back_populates="channels")
-    posts: Mapped[list["Post"]] = relationship(back_populates="channel", cascade="all, delete-orphan")
-    media: Mapped[list["Media"]] = relationship(back_populates="channel", cascade="all, delete-orphan")
+    posts: Mapped[list["Post"]] = relationship(
+        back_populates="channel", cascade="all, delete-orphan"
+    )
+    media: Mapped[list["Media"]] = relationship(
+        back_populates="channel", cascade="all, delete-orphan"
+    )
     sync_state: Mapped[Optional["SynchronizationState"]] = relationship(
         back_populates="channel", cascade="all, delete-orphan", uselist=False
     )

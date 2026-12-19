@@ -14,9 +14,7 @@ class ChannelService:
         self.session = session
 
     async def list_channels(self, user_id: Optional[int] = None):
-        result = await self.session.execute(
-            select(Channel).order_by(Channel.title.asc())
-        )
+        result = await self.session.execute(select(Channel).order_by(Channel.title.asc()))
         return result.scalars().all()
 
     async def get_channel(self, channel_id: int) -> Optional[Channel]:

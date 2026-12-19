@@ -9,7 +9,9 @@ from app.schemas.base import BaseSchema
 
 
 class ChannelCreate(BaseModel):
-    username: str = Field(min_length=1, max_length=255, description="Telegram @username, URL or t.me/ link")
+    username: str = Field(
+        min_length=1, max_length=255, description="Telegram @username, URL or t.me/ link"
+    )
     category_id: Optional[int] = None
     description: Optional[str] = None
     sync_auto: bool = True

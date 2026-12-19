@@ -1,4 +1,5 @@
 """API smoke tests (no DB required): health, auth guard, security headers."""
+
 import app.main as m
 import pytest
 from fastapi.testclient import TestClient

@@ -26,7 +26,7 @@ async def get_feed(
     search: Optional[str] = Query(None),
     sort: str = Query("-sent_at"),
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     service = FeedService(session, user_id=current_user.id)
     items, total, pages = await service.get_feed(

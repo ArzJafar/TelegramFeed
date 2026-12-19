@@ -14,7 +14,9 @@ class SyncJob(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     channel_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
-    mode: Mapped[str] = mapped_column(String(50), nullable=False, default="manual")  # manual | reconcile | auto
+    mode: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="manual"
+    )  # manual | reconcile | auto
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="pending")
     requested_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -19,7 +19,7 @@ router = APIRouter(prefix="/channels", tags=["channels"])
 @router.get("", response_model=List[ChannelOut], tags=["channels"])
 async def list_channels(
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     service = ChannelService(session)
     channels = await service.list_channels()
@@ -30,7 +30,7 @@ async def list_channels(
 async def create_channel(
     payload: ChannelCreate,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     """Create a pending channel and enqueue a sync job.
 
@@ -45,7 +45,9 @@ async def create_channel(
         raw = raw.split("/")[-1]
     username = raw.lstrip("@").rstrip("/")
     if not username:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid channel username")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid channel username"
+        )
 
     if await service.get_by_username(username):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Channel already exists")
@@ -71,7 +73,7 @@ async def create_channel(
 async def get_channel(
     channel_id: int,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     service = ChannelService(session)
     channel = await service.get_channel(channel_id)
@@ -85,7 +87,7 @@ async def update_channel(
     channel_id: int,
     payload: ChannelUpdate,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = ChannelService(session)
     fields = payload.model_dump(exclude_unset=True)
@@ -99,7 +101,7 @@ async def update_channel(
 async def delete_channel(
     channel_id: int,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = ChannelService(session)
     ok = await service.delete_channel(channel_id)
@@ -112,7 +114,7 @@ async def delete_channel(
 async def sync_channel(
     channel_id: int,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = ChannelService(session)
     channel = await service.get_channel(channel_id)
@@ -137,7 +139,7 @@ async def sync_channel(
 async def sync_status(
     channel_id: int,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     result = await session.execute(
         select(SynchronizationState).where(SynchronizationState.channel_id == channel_id)

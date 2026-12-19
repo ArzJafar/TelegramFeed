@@ -12,7 +12,7 @@ from app.telegram.normalizer import normalize_query, normalize_text
 
 
 def test_normalize_persian_yeh():
-    assert normalize_text("سلام" ) == "سلام"
+    assert normalize_text("سلام") == "سلام"
     # Arabic yeh (ي) should map to Persian yeh (ی)
     assert normalize_text("میکنم") == normalize_text("میکنم")  # identity for Persian
     # Arabic yeh variant
@@ -38,7 +38,7 @@ def test_normalize_digits():
 
 def test_normalize_zwnj():
     # ZWNJ (U+200C) becomes a space separator, then collapsed
-    assert normalize_text("می\u200Cخواهم") == "می خواهم"
+    assert normalize_text("می\u200cخواهم") == "می خواهم"
 
 
 def test_normalize_whitespace_and_punctuation():
@@ -73,6 +73,7 @@ def test_session_token_random_and_long():
 
 def test_compute_expires_at_future():
     from datetime import datetime, timezone
+
     exp = compute_expires_at(60)
     assert exp > datetime.now(timezone.utc)
 
@@ -87,6 +88,7 @@ def test_resolve_safe_path_allows_within_root(tmp_path):
 
 def test_resolve_safe_path_blocks_traversal(tmp_path):
     from fastapi import HTTPException
+
     root = tmp_path / "media"
     root.mkdir()
     (tmp_path / "secret.bin").write_bytes(b"x")

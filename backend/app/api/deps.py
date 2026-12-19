@@ -22,7 +22,9 @@ async def get_current_user(
     auth_service = AuthService(session)
     user_session = await auth_service.get_session(session_token)
     if not user_session:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session invalid or expired")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Session invalid or expired"
+        )
     result = await session.execute(select(User).where(User.id == user_session.user_id))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:

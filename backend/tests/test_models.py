@@ -2,6 +2,7 @@
 
 PostgreSQL-specific pg_trgm/gin indexes live in the Alembic migration (not exercised here).
 """
+
 import pytest
 from app import models  # noqa: F401  (register)
 from app.models.base import Base
@@ -15,7 +16,10 @@ PG_ONLY_TABLES = {"audit_events"}
 
 def _sqlite_tables():
     from app.models.base import Base
-    return [Base.metadata.tables[name] for name in Base.metadata.tables if name not in PG_ONLY_TABLES]
+
+    return [
+        Base.metadata.tables[name] for name in Base.metadata.tables if name not in PG_ONLY_TABLES
+    ]
 
 
 @pytest.mark.asyncio
@@ -48,6 +52,7 @@ async def test_upsert_dedup_semantics():
         await session.commit()
         # Second insert of same identity should fail (PK violation)
         from sqlalchemy.exc import IntegrityError
+
         session.add(Post(channel_id=channel.id, message_id=1, sent_at=now, content="dup"))
         with pytest.raises(IntegrityError):
             await session.flush()

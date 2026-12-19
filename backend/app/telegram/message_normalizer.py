@@ -50,6 +50,7 @@ def _extract_media(message: Message) -> Optional[dict]:
     info: dict = {}
     # Photo
     from telethon.tl.types import MessageMediaDocument, MessageMediaPhoto
+
     if isinstance(media, MessageMediaPhoto):
         info["media_type"] = "photo"
     elif isinstance(media, MessageMediaDocument):
@@ -91,7 +92,10 @@ def _extract_media(message: Message) -> Optional[dict]:
 
 
 def normalize_message(
-    message: Message, channel_id: int, telegram_id: Optional[int] = None, username: Optional[str] = None
+    message: Message,
+    channel_id: int,
+    telegram_id: Optional[int] = None,
+    username: Optional[str] = None,
 ) -> dict:
     """Normalize a Telethon Message into a storage dict.
 
@@ -135,7 +139,9 @@ def normalize_message(
         "media_type": media_info.get("media_type") if media_info else None,
         "views": getattr(message, "views", 0) or 0,
         "forwards": getattr(message, "forwards", 0) or 0,
-        "replies": (getattr(message.replies, "replies", 0) if getattr(message, "replies", None) else 0),
+        "replies": (
+            getattr(message.replies, "replies", 0) if getattr(message, "replies", None) else 0
+        ),
         "is_edited": bool(message.edit_date),
         "edited_at": message.edit_date,
         "tg_link": tg_link,
