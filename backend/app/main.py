@@ -72,7 +72,10 @@ class CSPMiddleware(BaseHTTPMiddleware):
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["X-Frame-Options"] = "DENY"
+        # X-Frame-Options must not contradict CSP frame-ancestors. When trusted
+        # origins are configured, omit X-Frame-Options so CSP governs framing.
+        if not trusted:
+            response.headers["X-Frame-Options"] = "DENY"
         return response
 
 

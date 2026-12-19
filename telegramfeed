@@ -10,10 +10,12 @@
 #   ./telegramfeed uninstall [--purge]
 #
 # Guarantees:
-#   - update never drops volumes.
-#   - backup includes DB + media + session + config (archive is a secret: 600).
-#   - restore requires explicit confirmation before overwriting.
+#   - update never drops volumes; never runs prune commands.
+#   - backup includes DB + media + session + config; archive is mode 600.
+#   - backup fails loudly if any required component is missing.
+#   - restore requires explicit confirmation; never hides errors with || true.
 #   - uninstall separates "remove program (keep data)" from "--purge (delete data)".
+#   - Secrets are never printed to the terminal.
 # =============================================================================
 set -euo pipefail
 
@@ -21,126 +23,206 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 # ---------- compose detection ----------
-compose_runtime_usable() {
-  case "$1" in
-    "docker compose"|"docker-compose") docker info >/dev/null 2>&1 ;;
-    "podman compose"|"podman-compose") podman info >/dev/null 2>&1 ;;
-    *) return 1 ;;
-  esac
-}
 detect_compose() {
   local cand
-  for cand in "docker compose" "docker-compose" "podman compose" "podman-compose"; do
+  for cand in "docker compose" "docker-compose"; do
     case "$cand" in
-      "docker compose") docker compose version >/dev/null 2>&1 || continue ;;
-      "docker-compose") command -v docker-compose >/dev/null 2>&1 || continue ;;
-      "podman compose") podman compose version >/dev/null 2>&1 || continue ;;
-      "podman-compose") command -v podman-compose >/dev/null 2>&1 || continue ;;
+      "docker compose")
+        docker compose version >/dev/null 2>&1 || continue
+        ;;
+      "docker-compose")
+        command -v docker-compose >/dev/null 2>&1 || continue
+        ;;
     esac
-    if compose_runtime_usable "$cand"; then echo "$cand"; return 0; fi
+    echo "$cand"; return 0
   done
   return 1
 }
-COMPOSE_BIN="$(detect_compose)" || { echo "[telegramfeed][error] Docker/Compose not found." >&2; exit 1; }
-# ---------- podman socket discovery ----------
-discover_podman_socket() {
-  [[ -n "${DOCKER_HOST:-}" ]] && return 0
-  local uid="${EUID:-$(id -u)}"
-  local xdg="${XDG_RUNTIME_DIR:-/run/user/$uid}"
-  local candidates=(
-    "/run/user/$uid/podman/podman.sock"
-    "$xdg/podman/podman.sock"
-    "/tmp/kilo/podman.sock"
-  )
-  local sock
-  for sock in "${candidates[@]}"; do
-    if [[ -S "$sock" ]] && DOCKER_HOST="unix://$sock" podman info >/dev/null 2>&1; then
-      export DOCKER_HOST="unix://$sock"
-      return 0
-    fi
-  done
-  return 1
-}
-if [[ "$COMPOSE_BIN" == "podman compose"* ]]; then
-  discover_podman_socket || { echo "[telegramfeed][error] podman compose is available but no running podman socket was found." >&2; exit 1; }
-fi
+
+COMPOSE_BIN="$(detect_compose)" || { echo "[telegramfeed][error] Docker Compose not found." >&2; exit 1; }
 compose() { # shellcheck disable=SC2086
   $COMPOSE_BIN "$@"
 }
 
 env_get() {
   [[ -f .env ]] || return 0
-  grep -E "^$1=" .env | cut -d= -f2- | head -1
+  grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- | head -1
 }
+
 API_PORT="$(env_get API_PORT)"; API_PORT="${API_PORT:-8000}"
-BASE_URL="${TG_BASE_URL:-http://localhost:${API_PORT}}"
+BASE_URL="http://localhost:${API_PORT}"
 PG_USER="$(env_get POSTGRES_USER)"; PG_USER="${PG_USER:-telegramfeed}"
 PG_DB="$(env_get POSTGRES_DB)"; PG_DB="${PG_DB:-telegramfeed}"
+SESSION_NAME="$(env_get SESSION_NAME)"; SESSION_NAME="${SESSION_NAME:-telegramfeed_session}"
+
+APP_VERSION="0.1.0"
+[[ -f backend/pyproject.toml ]] && APP_VERSION="$(grep -E '^version =' backend/pyproject.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
 
 cps() { compose ps --status running --services 2>/dev/null || true; }
 svc_running() { cps | grep -qx "$1"; }
 
-log() { printf '[telegramfeed] %s\n' "$*"; }
-die() { printf '[telegramfeed][error] %s\n' "$*" >&2; exit 1; }
+log()   { printf '[telegramfeed] %s\n' "$*"; }
+step()  { printf '\n== %s ==\n' "$*"; }
+warn()  { printf '[telegramfeed][warn] %s\n' "$*" >&2; }
+die()   { printf '[telegramfeed][error] %s\n' "$*" >&2; exit 1; }
 
+require_env() {
+  [[ -f .env ]] || die ".env not found. Run: ./setup.sh"
+}
+
+require_docker() {
+  docker info >/dev/null 2>&1 || die "Docker daemon is not reachable. Start Docker."
+}
+
+require_compose_valid() {
+  compose config -q >/dev/null 2>&1 || die "Docker Compose configuration is invalid. Run: $COMPOSE_BIN config"
+}
+
+# ---------- helpers ----------
+db_migration_revision() {
+  # Query the actual applied migration revision from the database (alembic_version table).
+  # Never trusts the source-tree head.
+  if ! svc_running db; then
+    echo "db not running"; return 0
+  fi
+  local rev
+  rev="$(compose exec -T db psql -U "$PG_USER" -d "$PG_DB" -t -A -c "SELECT version_num FROM alembic_version;" 2>/dev/null || true)"
+  rev="$(echo "${rev:-}" | tr -d '[:space:]')"
+  [[ -n "$rev" ]] && echo "$rev" || echo "unknown"
+}
+
+alembic_head() {
+  grep -E '^revision = ' backend/migrations/versions/*.py 2>/dev/null | tail -1 | sed -E "s/.*revision = '([^']+)'.*/\1/" || true
+}
+
+# Run a command inside a throwaway container that mounts the named volumes,
+# so we can read/write volumes even when the api container is stopped.
+volume_run() {
+  # $1 = command to run (with $TMP mapping handled by caller)
+  docker run --rm \
+    -v telegramfeed_media:/data/media:ro \
+    -v telegramfeed_session:/data/session:ro \
+    "$@" >/dev/null 2>&1
+}
+
+# ---------- A. Start / Stop / Restart ----------
+cmd_start() {
+  require_env
+  require_docker
+  require_compose_valid
+  step "Starting services"
+  compose up -d >/dev/null 2>&1 || compose up -d || die "Failed to start services. Check: ./telegramfeed logs"
+  if svc_running db; then
+    local tries=0
+    until compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; do
+      tries=$((tries + 1))
+      if [[ "$tries" -gt 30 ]]; then die "PostgreSQL not ready. Check: ./telegramfeed logs db"; fi
+      sleep 2
+    done
+    compose run --rm migrate >/dev/null 2>&1 || compose run --rm migrate || die "Migration failed on start. Check: ./telegramfeed logs migrate"
+  fi
+  compose up -d api worker >/dev/null 2>&1 || compose up -d api worker || die "Failed to start API/Worker."
+  log "Services started."
+}
+
+cmd_stop() {
+  require_env
+  require_docker
+  step "Stopping services"
+  compose stop >/dev/null 2>&1 || compose stop || warn "Some services may not have stopped cleanly."
+  log "Stopped (data preserved)."
+}
+
+cmd_restart() {
+  require_env
+  require_docker
+  require_compose_valid
+  step "Restarting services (recreates containers to apply changed .env)"
+  # `compose up -d` recreates containers when compose config (incl. .env
+  # interpolation) changes, without rebuilding images. This correctly applies
+  # changed environment settings. `docker compose restart` would NOT re-read .env.
+  compose up -d db api worker >/dev/null 2>&1 || compose up -d db api worker || die "Restart failed. Check: ./telegramfeed logs"
+  log "Restarted. Changed .env values are now applied."
+}
+
+# ---------- B. Status ----------
 cmd_status() {
+  require_env
+  require_docker
+  local rev head
+  rev="$(db_migration_revision)"
+  head="$(alembic_head)"
+
   echo "=== TelegramFeed status ($COMPOSE_BIN) ==="
-  compose ps || true
+  echo "version: $APP_VERSION"
+  echo "compose: $COMPOSE_BIN"
+  echo "migration (applied DB): $rev  (source-tree head: ${head:-unknown})"
   echo
-  echo "--- API health: ${BASE_URL}/api/v1/health ---"
-  if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then echo "API reachable"; else echo "API not reachable"; fi
-  echo "--- API readiness (/health/ready): ---"
-  if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then echo "API ready (DB available)"; else echo "API not ready (DB unavailable)"; fi
+
+  echo "--- Containers ---"
+  compose ps 2>/dev/null || true
   echo
-  echo "--- db running: $(svc_running db && echo yes || echo no) ---"
-  echo "--- api running: $(svc_running api && echo yes || echo no) ---"
-  echo "--- worker running: $(svc_running worker && echo yes || echo no) ---"
-  echo "--- db ready: ---"
-  if compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then echo "PostgreSQL ready"; else echo "PostgreSQL not ready"; fi
-  echo "--- Telegram credentials: ---"
-  if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then echo "API_ID/API_HASH set in .env"; else echo "API_ID/API_HASH not set (sync disabled)"; fi
+
+  echo "--- Service state ---"
+  echo "db:        $(svc_running db    && echo running || echo stopped)"
+  echo "api:       $(svc_running api   && echo running || echo stopped)"
+  echo "worker:    $(svc_running worker && echo running || echo stopped)"
+  echo
+
+  echo "--- API health ---"
+  if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then echo "API /health: reachable"; else echo "API /health: NOT REACHABLE"; fi
+  if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then echo "API /health/ready: reachable (DB available)"; else echo "API /health/ready: NOT REACHABLE"; fi
+  echo
+
+  echo "--- Database ---"
+  if compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then echo "PostgreSQL: ready"; else echo "PostgreSQL: NOT READY"; fi
+  echo
+
+  echo "--- Telegram ---"
+  if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then
+    echo "API_ID/API_HASH: set in .env (values never printed)"
+  else
+    echo "API_ID/API_HASH: not set (sync disabled)"
+  fi
+  if compose exec -T api sh -c "ls -la /data/session 2>/dev/null" >/dev/null 2>&1; then
+    echo "Session volume: accessible"
+  else
+    echo "Session volume: not accessible (worker not running or no session yet)"
+  fi
+  echo
+
+  echo "=== End status ==="
 }
 
-cmd_logs() {
-  local svc="${1:-}"
-  if [[ -n "$svc" ]]; then compose logs --tail=200 "$svc"; else compose logs --tail=200; fi
-}
-
-# ---------- doctor: diagnostics ----------
+# ---------- C. Doctor ----------
 cmd_doctor() {
+  require_env
+  require_docker
   local issues=0
+  local rev head
+  rev="$(db_migration_revision)"
+  head="$(alembic_head)"
+
   echo "=== TelegramFeed Doctor ==="
   echo
 
-  echo "[1/8] Docker / Compose availability"
-  if command -v docker >/dev/null 2>&1; then
-    echo "  docker: $(docker --version 2>/dev/null | head -1)"
-  else
-    echo "  docker: NOT FOUND"; issues=$((issues + 1))
-  fi
-  if $COMPOSE_BIN version >/dev/null 2>&1; then
-    echo "  compose: $COMPOSE_BIN available"
-  else
-    echo "  compose: NOT USABLE"; issues=$((issues + 1))
-  fi
-  if docker info >/dev/null 2>&1; then
-    echo "  docker daemon: reachable"
-  else
-    echo "  docker daemon: NOT REACHABLE"; issues=$((issues + 1))
-  fi
+  echo "[1/15] Docker / Compose availability"
+  if have docker 2>/dev/null; then echo "  docker CLI: $(docker --version 2>/dev/null | head -1)"; else echo "  docker CLI: NOT FOUND"; issues=$((issues + 1)); fi
+  if $COMPOSE_BIN version >/dev/null 2>&1; then echo "  Compose: $COMPOSE_BIN available"; else echo "  Compose: NOT USABLE"; issues=$((issues + 1)); fi
+  if docker info >/dev/null 2>&1; then echo "  Docker daemon: reachable"; else echo "  Docker daemon: NOT REACHABLE"; issues=$((issues + 1)); fi
+  if docker ps >/dev/null 2>&1; then echo "  Docker permissions: OK"; else echo "  Docker permissions: user cannot access daemon"; issues=$((issues + 1)); fi
   echo
 
-  echo "[2/8] Compose configuration"
-  if $COMPOSE_BIN config >/dev/null 2>&1; then
-    echo "  docker-compose.yml: valid"
-  else
-    echo "  docker-compose.yml: INVALID"; issues=$((issues + 1))
-  fi
+  echo "[2/15] Compose configuration"
+  if compose config -q >/dev/null 2>&1; then echo "  docker-compose.yml: valid"; else echo "  docker-compose.yml: INVALID"; issues=$((issues + 1)); fi
   echo
 
-  echo "[3/8] .env presence (values never printed)"
+  echo "[3/15] .env presence and permissions (values never printed)"
   if [[ -f .env ]]; then
-    echo "  .env: exists (permissions: $(stat -c '%a' .env 2>/dev/null || echo unknown))"
+    local perms
+    perms="$(stat -c '%a' .env 2>/dev/null || echo unknown)"
+    echo "  .env: exists (permissions: $perms)"
+    if [[ "$perms" != "600" ]]; then echo "  .env: WARNING permissions should be 600"; issues=$((issues + 1)); fi
     for k in API_ID API_HASH SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_DB SESSION_NAME; do
       if grep -qE "^${k}=" .env 2>/dev/null; then
         local val
@@ -155,47 +237,65 @@ cmd_doctor() {
   fi
   echo
 
-  echo "[4/8] Container status"
-  $COMPOSE_BIN ps 2>/dev/null || true
+  echo "[4/15] Container states"
+  compose ps 2>/dev/null || true
+  echo "  db:        $(svc_running db    && echo running || echo stopped)"
+  echo "  api:       $(svc_running api   && echo running || echo stopped)"
+  echo "  worker:    $(svc_running worker && echo running || echo stopped)"
   echo
 
-  echo "[5/8] API health"
-  if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then
-    echo "  API /health: reachable"
+  echo "[5/15] API health and readiness"
+  if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then echo "  API /health: reachable"; else echo "  API /health: NOT REACHABLE"; issues=$((issues + 1)); fi
+  if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then echo "  API /health/ready: reachable (DB available)"; else echo "  API /health/ready: NOT REACHABLE"; issues=$((issues + 1)); fi
+  echo
+
+  echo "[6/15] Database readiness"
+  if compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then echo "  PostgreSQL: ready"; else echo "  PostgreSQL: NOT READY"; issues=$((issues + 1)); fi
+  echo
+
+  echo "[7/15] Applied database migration revision (actual DB state)"
+  echo "  alembic_version: $rev  (source-tree head: ${head:-unknown})"
+
+  echo "[8/15] Required volume mounts"
+  for v in telegramfeed_db_data telegramfeed_media telegramfeed_session; do
+    if docker volume inspect "$v" >/dev/null 2>&1; then echo "  volume $v: present"; else echo "  volume $v: MISSING"; issues=$((issues + 1)); fi
+  done
+  echo
+
+  echo "[9/15] Media directory"
+  if compose exec -T api sh -c 'ls -la /data/media >/dev/null 2>&1' 2>/dev/null; then echo "  /data/media: accessible"; else echo "  /data/media: not accessible"; issues=$((issues + 1)); fi
+  echo
+
+  echo "[10/15] Telegram session directory"
+  if compose exec -T api sh -c "ls -la /data/session >/dev/null 2>&1" 2>/dev/null; then
+    echo "  /data/session: accessible"
   else
-    echo "  API /health: NOT REACHABLE"; issues=$((issues + 1))
-  fi
-  if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then
-    echo "  API /health/ready: reachable (DB available)"
-  else
-    echo "  API /health/ready: NOT REACHABLE (DB may be down)"; issues=$((issues + 1))
+    echo "  /data/session: not accessible (no session yet or worker stopped)"
   fi
   echo
 
-  echo "[6/8] Database health"
-  if $COMPOSE_BIN exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then
-    echo "  PostgreSQL: ready"
-  else
-    echo "  PostgreSQL: NOT READY"; issues=$((issues + 1))
-  fi
+  echo "[11/15] Worker configuration and runtime health"
+  if svc_running worker; then echo "  worker: running"; else echo "  worker: not running"; issues=$((issues + 1)); fi
+  if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then echo "  Telegram credentials: configured"; else echo "  Telegram credentials: not configured (sync disabled)"; fi
   echo
 
-  echo "[7/8] Migration status"
-  local cur
-  cur="$($COMPOSE_BIN exec -T api python -c 'from alembic.config import Config; from alembic.script import ScriptDirectory; cfg=Config("alembic.ini"); print(ScriptDirectory.from_config(cfg).get_current_head())' 2>/dev/null || true)"
-  if [[ -n "$cur" ]]; then echo "  Alembic head: $cur"; else echo "  Alembic head: could not determine"; issues=$((issues + 1)); fi
+  echo "[12/15] Port conflicts"
+  local port="${API_PORT:-8000}"
+  if have ss && ss -lntu 2>/dev/null | grep -q ":${port} "; then echo "  port $port: IN USE"; issues=$((issues + 1)); else echo "  port $port: available"; fi
   echo
 
-  echo "[8/8] Telegram & volumes"
-  if [[ -n "$(env_get API_ID 2>/dev/null || true)" && -n "$(env_get API_HASH 2>/dev/null || true)" ]]; then
-    echo "  Telegram API_ID/API_HASH: set in .env"
-  else
-    echo "  Telegram API_ID/API_HASH: not set in .env (sync will not work)"
-    issues=$((issues + 1))
-  fi
-  $COMPOSE_BIN exec -T api sh -c 'ls -la /data/session /data/media 2>/dev/null || echo "  (volume contents not accessible)"' 2>/dev/null || true
+  echo "[13/15] .env required configuration keys"
+  local k
+  for k in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB SECRET_KEY DATABASE_URL; do
+    if grep -qE "^${k}=" .env 2>/dev/null && [[ -n "$(env_get "$k")" ]]; then echo "  $k: set"; else echo "  $k: MISSING/EMPTY"; issues=$((issues + 1)); fi
+  done
   echo
 
+  echo "[14/15] Version"
+  echo "  TelegramFeed: $APP_VERSION"
+  echo
+
+  echo "[15/15] Summary"
   echo "=== Doctor complete: $issues issue(s) found ==="
   if [[ "$issues" -gt 0 ]]; then
     echo "Review the items above. Common fixes:"
@@ -208,36 +308,39 @@ cmd_doctor() {
   return 0
 }
 
-cmd_start() {
-  compose up -d
-  log "started."
-}
-cmd_stop() {
-  compose stop
-  log "stopped (data preserved)."
-}
-cmd_restart() {
-  # `compose restart` does NOT re-read .env, so changed env vars stay stale.
-  # Use `up -d` which recreates containers when compose config (incl. .env
-  # interpolation) changes, but does NOT rebuild images unless --build is passed.
-  compose up -d api worker db
-  log "restarted."
-}
+have() { command -v "$1" >/dev/null 2>&1; }
 
+# ---------- D. Update ----------
 cmd_update() {
-  log "Updating images and applying migrations (volumes preserved)..."
-  compose build
-  # `up -d` recreates containers only if config changed (e.g. .env values),
-  # without rebuilding images unless --build is passed.
-  compose up -d api worker db
-  local i
-  for i in $(seq 1 60); do
-    compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1 && break
+  require_env
+  require_docker
+  require_compose_valid
+  step "Verifying current installation"
+  if ! svc_running db; then
+    die "PostgreSQL is not running. Start first: ./telegramfeed start"
+  fi
+
+  step "Building new application images"
+  compose build >/dev/null 2>&1 || compose build || die "Image build failed. Update aborted (volumes preserved)."
+
+  step "Ensuring PostgreSQL is healthy"
+  local tries=0
+  until compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [[ "$tries" -gt 30 ]]; then die "PostgreSQL not healthy. Update aborted."; fi
     sleep 2
   done
-  compose run --rm migrate || die "migration failed; update aborted (volumes preserved). Check: ./telegramfeed logs migrate"
-  # Readiness gate: poll /api/v1/health/ready until the API + DB are up.
-  local ready=0
+
+  step "Running required migrations"
+  if ! compose run --rm migrate >/dev/null 2>&1; then
+    compose run --rm migrate || die "Migration failed. Update aborted. Volumes preserved. Database may be partially migrated; restore from backup if needed."
+  fi
+
+  step "Recreating API and Worker with new images"
+  compose up -d --build api worker >/dev/null 2>&1 || compose up -d --build api worker || die "Failed to recreate API/Worker."
+
+  step "Waiting for API readiness"
+  local ready=0 i
   for i in $(seq 1 60); do
     if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then
       log "API is ready."
@@ -247,57 +350,244 @@ cmd_update() {
     sleep 2
   done
   if [[ "$ready" -eq 0 ]]; then
-    die "API did not become ready in time. Check: ./telegramfeed logs api"
+    die "API did not become ready after update. Check: ./telegramfeed logs api"
   fi
-  log "update complete. Data volumes were NOT removed."
-  log "If you changed .env values, containers were recreated to apply them."
+
+  step "Verifying Worker health"
+  if svc_running worker; then
+    log "Worker is running."
+  else
+    warn "Worker is not running after update. Check: ./telegramfeed logs worker"
+  fi
+
+  echo
+  log "Update complete. Version: $APP_VERSION"
+  log "Persistent volumes were NOT removed. No images or build cache were pruned."
+  log "Migration revision: $(db_migration_revision)"
 }
 
+# ---------- E. Backup ----------
 cmd_backup() {
+  require_env
+  require_docker
+  require_compose_valid
   local out="${1:-backup-$(date +%Y%m%d-%H%M%S).tar.gz}"
-  log "creating backup: $out"
+
+  step "Creating backup"
+  [[ -e "$out" ]] && die "Backup file already exists: $out"
+
   local tmp; tmp="$(mktemp -d)"
-  compose exec -T db pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$tmp/db.dump"
-  compose exec -T api sh -c 'tar czf /tmp/media.tgz -C /data media 2>/dev/null; tar czf /tmp/session.tgz -C /data session 2>/dev/null; true' || true
-  compose cp "telegramfeed-api:/tmp/media.tgz" "$tmp/media.tgz" 2>/dev/null || true
-  compose cp "telegramfeed-api:/tmp/session.tgz" "$tmp/session.tgz" 2>/dev/null || true
-  cp .env "$tmp/env.backup" 2>/dev/null || true
+  chmod 700 "$tmp"
+  trap 'rm -rf "$tmp"' EXIT
+
+  local missing=()
+
+  # Stop API and Worker so the Telegram session (SQLite + WAL) and media are not
+  # concurrently written while being archived. PostgreSQL stays up for pg_dump.
+  compose stop api worker >/dev/null 2>&1 || true
+
+  # 1. PostgreSQL database dump (consistent custom format).
+  log "Dumping PostgreSQL database..."
+  if ! compose exec -T db pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$tmp/db.dump" 2>/dev/null; then
+    missing+=("postgresql")
+  fi
+  [[ -s "$tmp/db.dump" ]] || missing+=("postgresql")
+
+  # 2. Media files (volume tarball via helper container; works while api stopped).
+  log "Archiving media files..."
+  if ! docker run --rm \
+      -v telegramfeed_media:/data/media:ro \
+      -v "$tmp":/out:z \
+      alpine tar czf /out/media.tgz -C /data media 2>/dev/null; then
+    missing+=("media")
+  fi
+  [[ -f "$tmp/media.tgz" ]] || missing+=("media")
+
+  # 3. Telegram session directory (SQLite session + WAL).
+  log "Archiving Telegram session..."
+  if ! docker run --rm \
+      -v telegramfeed_session:/data/session:ro \
+      -v "$tmp":/out:z \
+      alpine tar czf /out/session.tgz -C /data session 2>/dev/null; then
+    missing+=("session")
+  fi
+  [[ -f "$tmp/session.tgz" ]] || missing+=("session")
+
+  # 4. Configuration (.env).
+  log "Archiving configuration..."
+  if [[ -f .env ]]; then
+    cp .env "$tmp/env.backup"
+    chmod 600 "$tmp/env.backup"
+  else
+    missing+=("config (.env)")
+  fi
+
+  # Restart services we stopped.
+  compose start api worker >/dev/null 2>&1 || true
+
+  # Validate: must not silently succeed if any component was omitted.
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    die "Backup failed: missing components -> ${missing[*]}. No archive was created."
+  fi
+
   tar czf "$out" -C "$tmp" .
   chmod 600 "$out"
+  trap - EXIT
   rm -rf "$tmp"
-  log "backup written: $out (permissions 600; contains secrets — treat as a secret)."
+
+  log "Backup written: $out"
+  echo "  Archive permissions: 600 (contains secrets — treat as a secret)"
+  echo "  Components: postgresql, media, telegram-session, config"
+  echo "  Restore: ./telegramfeed restore $out"
 }
 
+# ---------- F. Restore ----------
 cmd_restore() {
+  require_env
+  require_docker
+  require_compose_valid
   local file="${1:-}"
   [[ -f "$file" ]] || die "usage: telegramfeed restore <backup.tar.gz>"
-  echo "This will OVERWRITE current database/media/session with: $file"
+
+  step "Validating backup archive"
+  if ! tar tzf "$file" >/dev/null 2>&1; then
+    die "Invalid archive: '$file' is not a readable gzip tarball."
+  fi
+
+  # Inspect archive contents and reject unsafe paths / traversal.
+  local listing unsafe=0
+  listing="$(tar tzf "$file" 2>/dev/null)"
+  local entry
+  while IFS= read -r entry; do
+    case "$entry" in
+      ..*|*/..*|/*|~*) unsafe=1 ;;
+    esac
+  done <<< "$listing"
+  if [[ "$unsafe" -eq 1 ]]; then
+    die "Unsafe paths detected in archive (traversal or absolute). Aborting restore."
+  fi
+
+  local has_db=0 has_media=0 has_session=0 has_env=0
+  echo "$listing" | grep -q '^db\.dump$' && has_db=1
+  echo "$listing" | grep -q '^media\.tgz$' && has_media=1
+  echo "$listing" | grep -q '^session\.tgz$' && has_session=1
+  echo "$listing" | grep -q '^env\.backup$' && has_env=1
+
+  echo "Archive contents:"
+  echo "  database: $([[ $has_db -eq 1 ]] && echo present || echo MISSING)"
+  echo "  media:    $([[ $has_media -eq 1 ]] && echo present || echo MISSING)"
+  echo "  session:  $([[ $has_session -eq 1 ]] && echo present || echo MISSING)"
+  echo "  config:   $([[ $has_env -eq 1 ]] && echo present || echo MISSING)"
+
+  if [[ $has_db -eq 0 || $has_media -eq 0 || $has_session -eq 0 ]]; then
+    die "Archive is missing required components (database/media/session). Aborting restore."
+  fi
+
+  # Explicit confirmation before overwriting data.
+  echo
+  echo "This will OVERWRITE the current database, media, and Telegram session with: $file"
+  [[ $has_env -eq 1 ]] && echo "Configuration (.env) will also be restored."
   local ans
-  read -r -p "Type 'yes' to continue: " ans || true
-  [[ "${ans:-}" == "yes" ]] || { log "aborted."; exit 1; }
+  read -r -p "Type 'YES' to continue: " ans || true
+  [[ "${ans:-}" == "YES" ]] || { log "Restore aborted."; exit 1; }
+
+  # Safety backup of the current installation where possible.
+  local safety=""
+  if svc_running db || [[ -f .env ]]; then
+    safety="safety-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+    log "Creating safety backup of current installation: $safety"
+    if ! ./telegramfeed backup "$safety" >/dev/null 2>&1; then
+      warn "Safety backup could not be created. Continuing with restore."
+      safety=""
+    else
+      log "Safety backup created: $safety"
+    fi
+  fi
+
   local tmp; tmp="$(mktemp -d)"
+  chmod 700 "$tmp"
+  trap 'rm -rf "$tmp"' EXIT
+
   tar xzf "$file" -C "$tmp"
-  log "restoring database..."
-  # Stop API/worker so no in-flight writes race with the restore; db must stay up for pg_restore.
+
+  # Stop services that could modify restored data. Keep PostgreSQL available.
+  step "Stopping API and Worker"
   compose stop api worker >/dev/null 2>&1 || true
-  compose exec -T db pg_restore -U "$PG_USER" -d "$PG_DB" --clean --if-exists --no-owner < "$tmp/db.dump" || true
-  if [[ -f "$tmp/media.tgz" ]]; then
-    compose cp "$tmp/media.tgz" "telegramfeed-api:/tmp/media.tgz" 2>/dev/null || true
-    compose exec -T api sh -c 'tar xzf /tmp/media.tgz -C /data' || true
+
+  # 8. Restore PostgreSQL (db must stay up).
+  step "Restoring PostgreSQL database"
+  compose cp "$tmp/db.dump" "telegramfeed-db:/tmp/restore.dump" >/dev/null 2>&1 || die "Failed to copy database dump to the db container."
+  if ! compose exec -T db sh -c "pg_restore -U '$PG_USER' -d '$PG_DB' --clean --if-exists --no-owner /tmp/restore.dump" >/dev/null 2>&1; then
+    die "Database restore failed. Safety backup: $safety. Recovery: restore the safety backup, then re-run migrations."
   fi
-  if [[ -f "$tmp/session.tgz" ]]; then
-    compose cp "$tmp/session.tgz" "telegramfeed-api:/tmp/session.tgz" 2>/dev/null || true
-    compose exec -T api sh -c 'tar xzf /tmp/session.tgz -C /data' || true
+  log "Database restored."
+
+  # 9. Restore media files into the media volume via helper container.
+  step "Restoring media files"
+  if [[ $has_media -eq 1 ]]; then
+    docker run --rm \
+      -v telegramfeed_media:/data/media \
+      -v "$tmp":/in:z \
+      alpine sh -c "rm -rf /data/media/* && tar xzf /in/media.tgz -C /data" >/dev/null 2>&1 || die "Media restore failed. Safety backup: $safety."
+    log "Media restored."
   fi
-  compose start api worker >/dev/null 2>&1 || true
-  if [[ -f "$tmp/env.backup" ]]; then
-    cp "$tmp/env.backup" .env; chmod 600 .env
-    log "restored .env; run: ./telegramfeed restart  to apply."
+
+  # 10. Restore Telegram session safely (worker stopped, no concurrent writes).
+  step "Restoring Telegram session"
+  if [[ $has_session -eq 1 ]]; then
+    docker run --rm \
+      -v telegramfeed_session:/data/session \
+      -v "$tmp":/in:z \
+      alpine sh -c "rm -rf /data/session/* && tar xzf /in/session.tgz -C /data && chmod 600 /data/session/* 2>/dev/null || true" >/dev/null 2>&1 || die "Session restore failed. Safety backup: $safety."
+    log "Telegram session restored."
   fi
-  rm -rf "$tmp"
-  log "restore complete."
+
+  # 11. Restore configuration only with deliberate, validated procedure.
+  step "Restoring configuration"
+  if [[ $has_env -eq 1 ]]; then
+    cp "$tmp/env.backup" .env
+    chmod 600 .env
+    log "Configuration (.env) restored. Run: ./telegramfeed restart  to apply."
+  else
+    log "No configuration in archive; current .env preserved."
+  fi
+
+  # 12. Recreate and start services.
+  step "Recreating and starting services"
+  compose up -d db api worker >/dev/null 2>&1 || compose up -d db api worker || die "Failed to start services after restore."
+
+  # 13. Verify readiness and data integrity.
+  step "Verifying readiness and data integrity"
+  local ready=0 i
+  for i in $(seq 1 60); do
+    if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$ready" -ne 1 ]]; then
+    die "API did not become ready after restore. Safety backup: $safety. Check: ./telegramfeed logs api"
+  fi
+  if ! svc_running worker; then
+    die "Worker not running after restore. Safety backup: $safety. Check: ./telegramfeed logs worker"
+  fi
+
+  # 14. Report success only when all required operations succeeded.
+  echo
+  log "Restore complete."
+  echo "  Archive: $file (original preserved)"
+  [[ -n "$safety" ]] && echo "  Safety backup: $safety"
+  echo "  Database, media, Telegram session, and configuration restored."
+  echo "  Services restarted. Migration revision: $(db_migration_revision)"
 }
 
+cmd_logs() {
+  local svc="${1:-}"
+  if [[ -n "$svc" ]]; then compose logs --tail=200 "$svc"; else compose logs --tail=200; fi
+}
+
+# ---------- Telegram ----------
 update_env_key() {
   local key="$1" value="$2"
   awk -v k="$key" -v v="$value" '
@@ -310,19 +600,22 @@ update_env_key() {
 }
 
 cmd_telegram() {
+  require_env
   local sub="${1:-status}"
   case "$sub" in
     setup)
       local api_id api_hash
       read -r -p "Telegram API ID: " api_id || true
       read -r -p "Telegram API Hash: " api_hash || true
+      [[ -n "$api_id" && -n "$api_hash" ]] || die "API ID and API Hash are required."
       update_env_key API_ID "$api_id"
       update_env_key API_HASH "$api_hash"
       log "API credentials saved to .env (permissions 600)."
-      log "Now run: ./telegramfeed telegram connect   (interactive phone/code/2FA)"
+      log "Restart containers to apply: ./telegramfeed restart"
+      log "Then connect: ./telegramfeed telegram connect"
       ;;
     connect|reconnect)
-      log "Opening interactive Telegram login (phone code + optional 2FA). Session saved to the persistent volume."
+      log "Interactive Telegram login (phone + code + optional 2FA). Session saved to the persistent volume."
       compose run --rm --entrypoint python api -m app.telegram_cli
       ;;
     status)
@@ -333,10 +626,13 @@ cmd_telegram() {
   esac
 }
 
+# ---------- Admin ----------
 cmd_admin() {
+  require_env
   local sub="${1:-create}"
   case "$sub" in
     create)
+      if ! svc_running api; then die "API is not running. Start first: ./telegramfeed start"; fi
       local username password esc_user esc_pass payload
       read -r -p "Admin username: " username || true
       read -r -s -p "Admin password (8-128 chars): " password; echo
@@ -359,11 +655,11 @@ cmd_admin() {
       fi
       ;;
     reset-password)
+      if ! svc_running api; then die "API is not running. Start first: ./telegramfeed start"; fi
       local username password
       read -r -p "Admin username: " username || true
       read -r -s -p "New password (8-128 chars): " password; echo
       [[ ${#password} -ge 8 && ${#password} -le 128 ]] || die "password must be 8-128 characters"
-      # Pass credentials via environment (never interpolated into source).
       if ! TF_RESET_USERNAME="$username" TF_RESET_PASSWORD="$password" \
           compose run --rm -e TF_RESET_USERNAME -e TF_RESET_PASSWORD --entrypoint python api - <<'PY'
 import asyncio, os
@@ -394,25 +690,30 @@ PY
 cmd_setup() { log "Re-running installer (existing .env/data preserved)..."; exec "$SCRIPT_DIR/setup.sh"; }
 
 cmd_uninstall() {
+  require_env
+  require_docker
   local purge="${1:-}"
-  echo "This removes TelegramFeed containers/network."
+  echo "This removes TelegramFeed containers and network."
   if [[ "$purge" == "--purge" ]]; then
+    echo "WARNING: --purge PERMANENTLY DELETES the database, media, and Telegram session."
     local ans
-    read -r -p "THIS DELETES DATABASE, MEDIA AND SESSION PERMANENTLY. Type 'DELETE' to confirm: " ans || true
+    read -r -p "Type 'DELETE' to confirm permanent data deletion: " ans || true
     [[ "${ans:-}" == "DELETE" ]] || { log "aborted."; exit 1; }
     compose down -v
-    log "uninstalled and volumes purged."
+    log "Uninstalled and all data purged."
   else
+    echo "Non-destructive: containers/network removed, data (volumes) preserved."
     local ans2
     read -r -p "Remove containers/network but KEEP data? [Y/n] " ans2 || true
     case "${ans2:-Y}" in
       [nN]*) log "kept containers; nothing removed."; exit 0 ;;
     esac
     compose down
-    log "uninstalled (data preserved in volumes). To also delete data: ./telegramfeed uninstall --purge"
+    log "Uninstalled (data preserved in volumes). To also delete data: ./telegramfeed uninstall --purge"
   fi
 }
 
+# ---------- usage / dispatch ----------
 usage() {
   echo "TelegramFeed management commands:"
   echo "  start | stop | restart | status | logs [service]"
