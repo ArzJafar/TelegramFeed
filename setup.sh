@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
 # TelegramFeed one-shot installer
-#   ./setup.sh                     interactive, English (default)
-#   ./setup.sh --lang fa           interactive, Persian
-#   ./setup.sh --lang en
+#   ./setup.sh                     interactive (English)
 #   ./setup.sh --non-interactive   defaults (still needs Telegram/admin via CLI or web wizard)
 #
 # Guarantees:
-#   - Never overwrites an existing .env without explicit consent.
-#   - Never prints secrets to the terminal/logs.
+#   - Never overwrites an existing .env without explicit confirmation.
+#   - Never prints secrets to the terminal or logs.
 #   - Idempotent: re-running does not delete data (no `down -v`).
 #   - Does not require the user to touch .env, Docker network, or DB internals.
 # =============================================================================
@@ -17,75 +15,38 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# ---------- language ----------
-LANG_CHOICE="en"
 NON_INTERACTIVE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --lang) LANG_CHOICE="${2:-en}"; shift 2 ;;
-    --lang=*) LANG_CHOICE="${1#*=}"; shift ;;
     --non-interactive) NON_INTERACTIVE=1; shift ;;
-    -h|--help) echo "Usage: ./setup.sh [--lang fa|en] [--non-interactive]"; exit 0 ;;
+    -h|--help) echo "Usage: ./setup.sh [--non-interactive]"; exit 0 ;;
     *) shift ;;
   esac
 done
-case "$LANG_CHOICE" in fa|en) ;; *) LANG_CHOICE="en" ;; esac
 
-if [[ "$NON_INTERACTIVE" -eq 0 && "$LANG_CHOICE" == "en" ]]; then
-  # Only prompt for language if stdin is a TTY
-  if [[ -t 0 ]]; then
-    printf 'Language / زبان [en/fa] (Enter=en): '
-    read -r ans || true
-    [[ "${ans:-en}" == "fa" ]] && LANG_CHOICE="fa"
-  fi
-fi
-
-# ---------- strings ----------
-if [[ "$LANG_CHOICE" == "fa" ]]; then
-  L_OS="تشخیص سیستم عامل..."; L_ARCH="معماری: "
-  L_NODOCKER="Docker/Compose پیدا نشد. لطفاً Docker نصب کنید: https://docs.docker.com/get-docker/"
-  L_UNSUPPORTED="توزیع/معماری پشتیبانی‌نشده است: %s"
-  L_DISK="فضای دیسک کافی نیست (حداقل 5 GB پیشنهاد)."
-  L_PORT="پورت %s در استفاده است."
-  L_ENV_EXISTS="فایل .env از قبل وجود دارد و بازنویسی نشد."
-  L_ENV_CREATED="فایل .env تولید شد (مجوز 600)."
-  L_SECRETS="تولید کلید/رمز امن..."
-  L_BUILD="ساخت تصویرها..."
-  L_UP="راه‌اندازی سرویس‌ها..."
-  L_WAIT_DB="در انتظار آماده شدن PostgreSQL..."
-  L_MIGRATE="اجرا کردن Migrationها..."
-  L_HEALTH="بررسی سلامت سرویس‌ها..."
-  L_TG="برای اتصال تلگرام به API ID/Hash نیاز دارید: https://my.telegram.org/apps"
-  L_TG_NEXT="قدم بعدی: ./telegramfeed telegram setup   (API ID/Hash + شماره/کد/2FA)"
-  L_ADMIN_NEXT="ساخت مدیر: ./telegramfeed admin create   (یا Setup Wizard وب)"
-  L_DONE="نصب سرویس‌ها کامل شد."
-  L_URL="دسترسی برنامه: %s"
-  L_MGMT="مدیریت: ./telegramfeed status | logs | backup | restore | telegram connect"
-  L_NO_DOCKER="Docker/Compose در دسترس نیست؛ نصب کامل ممکن نیست."
-  L_RESTART="برای راه‌اندازی مجدد: ./telegramfeed start"
-else
-  L_OS="Detecting OS..."; L_ARCH="Arch: "
-  L_NODOCKER="Docker/Compose not found. Install Docker: https://docs.docker.com/get-docker/"
-  L_UNSUPPORTED="Unsupported OS/arch: %s"
-  L_DISK="Low disk space (>=5 GB recommended)."
-  L_PORT="Port %s is in use."
-  L_ENV_EXISTS=".env already exists; not overwriting it."
-  L_ENV_CREATED=".env created (permissions 600)."
-  L_SECRETS="Generating secure keys/passwords..."
-  L_BUILD="Building images..."
-  L_UP="Starting services..."
-  L_WAIT_DB="Waiting for PostgreSQL..."
-  L_MIGRATE="Running migrations..."
-  L_HEALTH="Checking health..."
-  L_TG="Telegram needs API ID/Hash: https://my.telegram.org/apps"
-  L_TG_NEXT="Next: ./telegramfeed telegram setup   (API ID/Hash + phone/code/2FA)"
-  L_ADMIN_NEXT="Create admin: ./telegramfeed admin create   (or the web Setup Wizard)"
-  L_DONE="Services are up."
-  L_URL="App URL: %s"
-  L_MGMT="Manage: ./telegramfeed status | logs | backup | restore | telegram connect"
-  L_NO_DOCKER="Docker/Compose not available; full install cannot proceed."
-  L_RESTART="To start again: ./telegramfeed start"
-fi
+# ---------- strings (English only) ----------
+L_OS="Detecting OS..."
+L_ARCH="Arch: "
+L_NODOCKER="Docker/Compose not found. Install Docker: https://docs.docker.com/get-docker/"
+L_UNSUPPORTED="Unsupported OS/arch: %s"
+L_DISK="Low disk space (>=5 GB recommended)."
+L_PORT="Port %s is in use."
+L_ENV_EXISTS=".env already exists; not overwriting it."
+L_ENV_CREATED=".env created (permissions 600)."
+L_SECRETS="Generating secure keys/passwords..."
+L_BUILD="Building images..."
+L_UP="Starting services..."
+L_WAIT_DB="Waiting for PostgreSQL..."
+L_MIGRATE="Running migrations..."
+L_HEALTH="Checking health..."
+L_TG="Telegram needs API ID/Hash: https://my.telegram.org/apps"
+L_TG_NEXT="Next: ./telegramfeed telegram setup   (API ID/Hash + phone/code/2FA)"
+L_ADMIN_NEXT="Create admin: ./telegramfeed admin create   (or the web Setup Wizard)"
+L_DONE="Services are up."
+L_URL="App URL: %s"
+L_MGMT="Manage: ./telegramfeed status | logs | backup | restore | telegram connect"
+L_NO_DOCKER="Docker/Compose not available; full install cannot proceed."
+L_RESTART="To start again: ./telegramfeed start"
 
 log() { printf '[telegramfeed] %s\n' "$*"; }
 warn() { printf '[telegramfeed][warn] %s\n' "$*" >&2; }
@@ -93,9 +54,6 @@ die() { printf '[telegramfeed][error] %s\n' "$*" >&2; exit 1; }
 fmt() { local t="$1"; shift; printf "$t" "$@"; }
 
 # ---------- compose detection ----------
-# Prefer docker compose when a usable Docker API is reachable (docker daemon or
-# a DOCKER_HOST socket such as podman's docker-compatible API). Otherwise fall
-# back to podman compose / podman-compose.
 compose_runtime_usable() {
   case "$1" in
     "docker compose"|"docker-compose") docker info >/dev/null 2>&1 ;;
@@ -118,9 +76,6 @@ detect_compose() {
   return 1
 }
 COMPOSE_BIN=""
-# ---------- podman socket discovery ----------
-# `podman compose` (the docker-compose plugin) needs DOCKER_HOST to point at a
-# running podman socket. Discover a usable one if DOCKER_HOST is not already set.
 discover_podman_socket() {
   [[ -n "${DOCKER_HOST:-}" ]] && return 0
   local uid="${EUID:-$(id -u)}"
@@ -310,7 +265,7 @@ validate_production() {
 
 main() {
   echo "=============================================="
-  echo "  TelegramFeed Installer / نصب‌کننده"
+  echo "  TelegramFeed Installer"
   echo "=============================================="
   preflight
   generate_env
