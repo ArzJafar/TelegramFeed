@@ -90,51 +90,53 @@ class SyncService:
                 wait_time=2,
             ):
                 fetched += 1
-                data = normalize_message(
+                result = normalize_message(
                     message,
                     channel.id,
                     telegram_id=channel.telegram_id,
                     username=channel.username,
                 )
-                last_message_id = max(last_message_id, data["message_id"])
+                post_data = result["post"]
+                media_data = result["media"]
+                last_message_id = max(last_message_id, post_data["message_id"])
 
                 existing = await self.session.get(
-                    Post, {"channel_id": data["channel_id"], "message_id": data["message_id"]}
+                    Post, {"channel_id": post_data["channel_id"], "message_id": post_data["message_id"]}
                 )
                 if existing is None:
-                    post = Post(**data)
+                    post = Post(**post_data)
                     self.session.add(post)
                     # default reading state unread
                     self.session.add(
                         ReadingState(
                             user_id=1,  # MVP single admin
-                            channel_id=data["channel_id"],
-                            message_id=data["message_id"],
+                            channel_id=post_data["channel_id"],
+                            message_id=post_data["message_id"],
                             is_read=False,
                         )
                     )
                     # link media and download it
-                    if data["media_type"] and data["file_id"]:
-                        await self._upsert_media_reference(post, data, channel.id)
+                    if media_data and media_data.get("file_id"):
+                        await self._upsert_media_reference(post, media_data, channel.id)
                         await self._ensure_media_file(
                             post,
-                            data,
+                            media_data,
                             channel.id,
                             telegram_identity=channel.username or channel.telegram_id,
                         )
                     inserted += 1
                 else:
                     # Update edited messages only if changed
-                    for key, value in data.items():
+                    for key, value in post_data.items():
                         if key in ("channel_id", "message_id"):
                             continue
                         setattr(existing, key, value)
-                    existing.is_edited = bool(data["is_edited"])
+                    existing.is_edited = bool(post_data["is_edited"])
                     updated += 1
 
                     # handle media upsert reference
-                    if data["media_type"] and data["file_id"]:
-                        await self._upsert_media_reference(existing, data, channel.id)
+                    if media_data and media_data.get("file_id"):
+                        await self._upsert_media_reference(existing, media_data, channel.id)
 
                 # Periodic flush to avoid huge transaction
                 if fetched % 50 == 0:

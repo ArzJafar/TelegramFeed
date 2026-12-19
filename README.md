@@ -168,8 +168,9 @@ Use `./telegramfeed` to manage the running stack:
 |---------|-------------|
 | `./telegramfeed start` | Start all services |
 | `./telegramfeed stop` | Stop all services (data preserved) |
-| `./telegramfeed restart` | Restart all services |
+| `./telegramfeed restart` | Restart all services (recreates containers if `.env` changed) |
 | `./telegramfeed status` | Show service and health status |
+| `./telegramfeed doctor` | Run diagnostics (Docker, env, health, DB, migration, Telegram) |
 | `./telegramfeed logs [service]` | Show recent logs |
 | `./telegramfeed update` | Rebuild images and apply migrations |
 | `./telegramfeed backup [file]` | Create encrypted backup (DB + media + session + config) |
@@ -190,9 +191,10 @@ Use `./telegramfeed` to manage the running stack:
 |---------|-------------|
 | `./telegramfeed start` | راه‌اندازی همه سرویس‌ها |
 | `./telegramfeed stop` | متوقف کردن همه سرویس‌ها (داده‌ها حفظ می‌شوند) |
-| `./telegramfeed restart` | راه‌اندازی مجدد همه سرویس‌ها |
+| `./telegramfeed restart` | راه‌اندازی مجدد همه سرویس‌ها (اگر `.env` تغییر کرده باشد، کانتینرها بازسازی می‌شوند) |
 | `./telegramfeed status` | نمایش وضعیت سرویس و سلامت |
-| `./telegramfeed logs [service]` | نمایش لاگ‌های اخیر |
+| `./telegramfeed doctor` | اجرا کردن تشخیص (داکر، محیط، سلامت، پایگاه‌داده، مهاجرت، تلگرام) |
+| `./telegramfeed logs [servis]` | نمایش لاگ‌های اخیر |
 | `./telegramfeed update` | بازسازی تصویرها و اجرای مهاجرت‌ها |
 | `./telegramfeed backup [file]` | ساخت نسخه‌ی‌ پشتیبان رمز شده (پایگاه‌داده + رسانه + جلسه + پیکربندی) |
 | `./telegramfeed restore <file>` | بازیابی از نسخه‌ی‌ پشتیبان (نیاز به تایید) |
@@ -203,6 +205,49 @@ Use `./telegramfeed` to manage the running stack:
 | `./telegramfeed admin reset-password` | بازنشانی رمز مدیر |
 | `./telegramfeed setup` | اجرای مجدد نصب‌کننده (داده‌ها حفظ می‌شوند) |
 | `./telegramfeed uninstall [--purge]` | حذف کانتینرها؛ `--purge` داده‌ها را حذف می‌کند |
+
+---
+
+## Environment Variable Changes
+
+If you edit `.env` (for example to add `API_ID`/`API_HASH`), **running containers do not automatically pick up the new values** — `docker compose restart` only stops and starts the same containers with their existing environment.
+
+Use one of these:
+
+- `./telegramfeed restart` — recreates containers with the current `.env` values (images are **not** rebuilt, only containers are recreated).
+- `./telegramfeed update` — rebuilds images, recreates containers, applies migrations, and waits for readiness.
+
+Never manually edit running containers; always recreate them via the CLI so environment changes are applied safely.
+
+---
+
+## Web Setup Wizard (Telegram)
+
+After logging in as administrator, use the web Setup Wizard to connect Telegram entirely from the browser:
+
+1. Open `http://localhost:8000/telegram-setup`
+2. Enter your **API ID** and **API Hash** from https://my.telegram.org/apps
+3. Enter your **phone number** (with country code, e.g. `+989123456789`)
+4. Enter the **verification code** Telegram sends
+5. If you have two-step verification, enter your **2FA password**
+6. Click "Continue to Channels" — you can now add public channels and synchronize them
+
+API credentials are saved to `.env` (mode `600`) and are never shown in logs, API responses, or browser storage.
+
+---
+
+## Troubleshooting
+
+| Problem | Likely cause | Fix |
+|---------|-------------|-----|
+| `API_ID`/`API_HASH` empty inside containers | `.env` changed after containers were created | `./telegramfeed restart` |
+| Sync fails with `mime_type` invalid keyword | Old code version | `./telegramfeed update` |
+| API not reachable | Container not started or unhealthy | `./telegramfeed logs api` |
+| Database not ready | PostgreSQL still starting | `./telegramfeed logs db` |
+| Telegram not authorized | API credentials not set or login not completed | Open `/telegram-setup` in the UI |
+| `doctor` reports issues | See the specific item above | Follow the suggested fix under each item |
+
+Run `./telegramfeed doctor` for a full diagnostic report that never prints secret values.
 
 ---
 

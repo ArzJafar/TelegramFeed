@@ -95,6 +95,10 @@ def normalize_message(
 ) -> dict:
     """Normalize a Telethon Message into a storage dict.
 
+    Returns a dict with two keys:
+      - ``post``: fields valid for the ``Post`` model (suitable for ``Post(**data)``).
+      - ``media``: media-only fields for the ``Media`` model, or ``None`` if no media.
+
     `channel_id` is the stable surrogate channel id (post FK). `telegram_id`/`username`
     are used to build the public t.me link and are never written to posts.channel_id.
     """
@@ -121,7 +125,7 @@ def normalize_message(
     else:
         tg_link = None
 
-    return {
+    post = {
         "channel_id": channel_id,
         "message_id": message.id,
         "grouped_id": grouped_id,
@@ -129,12 +133,6 @@ def normalize_message(
         "content": content,
         "content_norm": content_norm,
         "media_type": media_info.get("media_type") if media_info else None,
-        "mime_type": media_info.get("mime_type") if media_info else None,
-        "original_name": media_info.get("original_name") if media_info else None,
-        "file_id": media_info.get("file_id") if media_info else None,
-        "width": media_info.get("width") if media_info else None,
-        "height": media_info.get("height") if media_info else None,
-        "duration_sec": media_info.get("duration_sec") if media_info else None,
         "views": getattr(message, "views", 0) or 0,
         "forwards": getattr(message, "forwards", 0) or 0,
         "replies": (getattr(message.replies, "replies", 0) if getattr(message, "replies", None) else 0),
@@ -142,3 +140,16 @@ def normalize_message(
         "edited_at": message.edit_date,
         "tg_link": tg_link,
     }
+
+    media = None
+    if media_info:
+        media = {
+            "file_id": media_info.get("file_id"),
+            "mime_type": media_info.get("mime_type"),
+            "original_name": media_info.get("original_name"),
+            "width": media_info.get("width"),
+            "height": media_info.get("height"),
+            "duration_sec": media_info.get("duration_sec"),
+        }
+
+    return {"post": post, "media": media}

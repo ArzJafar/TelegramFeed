@@ -198,6 +198,19 @@ export const api = {
     return request<SyncJob[]>(`/sync/jobs${qs}`)
   },
 
+  // Telegram
+  telegramStatus: () => request<{ configured: boolean; authorized: boolean; needs_phone: boolean; needs_code: boolean; needs_password: boolean }>("/telegram/status"),
+  telegramSetup: (payload: { api_id: number; api_hash: string }) =>
+    request<{ ok: boolean; detail?: string }>("/telegram/setup", { method: "POST", body: JSON.stringify(payload) }),
+  telegramConnectStart: (payload: { phone: string }) =>
+    request<{ ok: boolean; detail?: string }>("/telegram/connect/start", { method: "POST", body: JSON.stringify(payload) }),
+  telegramConnectCode: (payload: { code: string }) =>
+    request<{ ok: boolean; detail?: string }>("/telegram/connect/code", { method: "POST", body: JSON.stringify(payload) }),
+  telegramConnectPassword: (payload: { password: string }) =>
+    request<{ ok: boolean; detail?: string }>("/telegram/connect/password", { method: "POST", body: JSON.stringify(payload) }),
+  telegramDisconnect: () =>
+    request<{ ok: boolean; detail?: string }>("/telegram/disconnect", { method: "POST" }),
+
   // Settings
   settings: () => request<Setting[]>("/settings"),
   updateSetting: (key: string, value: string | null) =>

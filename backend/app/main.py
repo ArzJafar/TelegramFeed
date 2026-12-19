@@ -21,6 +21,7 @@ from app.api.v1 import (
     posts,
     search,
     sync,
+    telegram,
 )
 from app.api.v1 import settings as settings_router
 from app.core.config import get_settings
@@ -124,6 +125,7 @@ app.include_router(posts.router, prefix=v1_prefix)
 app.include_router(media.router, prefix=v1_prefix)
 app.include_router(sync.router, prefix=v1_prefix)
 app.include_router(settings_router.router, prefix=v1_prefix)
+app.include_router(telegram.router, prefix=v1_prefix)
 
 # Serve the built frontend (SPA) if present, with client-side routing fallback.
 # Unknown API routes are NOT served by the SPA: they fall through to a 404 JSON

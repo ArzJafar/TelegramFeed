@@ -88,16 +88,124 @@ cmd_status() {
   compose ps || true
   echo
   echo "--- API health: ${BASE_URL}/api/v1/health ---"
-  if curl -fsS "${BASE_URL}/api/v1/health" 2>/dev/null; then echo; else echo "API not reachable"; fi
+  if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then echo "API reachable"; else echo "API not reachable"; fi
+  echo "--- API readiness (/health/ready): ---"
+  if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then echo "API ready (DB available)"; else echo "API not ready (DB unavailable)"; fi
   echo
   echo "--- db running: $(svc_running db && echo yes || echo no) ---"
   echo "--- api running: $(svc_running api && echo yes || echo no) ---"
   echo "--- worker running: $(svc_running worker && echo yes || echo no) ---"
+  echo "--- db ready: ---"
+  if compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then echo "PostgreSQL ready"; else echo "PostgreSQL not ready"; fi
+  echo "--- Telegram credentials: ---"
+  if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then echo "API_ID/API_HASH set in .env"; else echo "API_ID/API_HASH not set (sync disabled)"; fi
 }
 
 cmd_logs() {
   local svc="${1:-}"
   if [[ -n "$svc" ]]; then compose logs --tail=200 "$svc"; else compose logs --tail=200; fi
+}
+
+# ---------- doctor: diagnostics ----------
+cmd_doctor() {
+  local issues=0
+  echo "=== TelegramFeed Doctor ==="
+  echo
+
+  echo "[1/8] Docker / Compose availability"
+  if command -v docker >/dev/null 2>&1; then
+    echo "  docker: $(docker --version 2>/dev/null | head -1)"
+  else
+    echo "  docker: NOT FOUND"; issues=$((issues + 1))
+  fi
+  if $COMPOSE_BIN version >/dev/null 2>&1; then
+    echo "  compose: $COMPOSE_BIN available"
+  else
+    echo "  compose: NOT USABLE"; issues=$((issues + 1))
+  fi
+  if docker info >/dev/null 2>&1; then
+    echo "  docker daemon: reachable"
+  else
+    echo "  docker daemon: NOT REACHABLE"; issues=$((issues + 1))
+  fi
+  echo
+
+  echo "[2/8] Compose configuration"
+  if $COMPOSE_BIN config >/dev/null 2>&1; then
+    echo "  docker-compose.yml: valid"
+  else
+    echo "  docker-compose.yml: INVALID"; issues=$((issues + 1))
+  fi
+  echo
+
+  echo "[3/8] .env presence (values never printed)"
+  if [[ -f .env ]]; then
+    echo "  .env: exists (permissions: $(stat -c '%a' .env 2>/dev/null || echo unknown))"
+    for k in API_ID API_HASH SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_DB SESSION_NAME; do
+      if grep -qE "^${k}=" .env 2>/dev/null; then
+        local val
+        val="$(env_get "$k")"
+        if [[ -n "$val" ]]; then echo "    $k: set"; else echo "    $k: EMPTY"; issues=$((issues + 1)); fi
+      else
+        echo "    $k: MISSING"; issues=$((issues + 1))
+      fi
+    done
+  else
+    echo "  .env: NOT FOUND"; issues=$((issues + 1))
+  fi
+  echo
+
+  echo "[4/8] Container status"
+  $COMPOSE_BIN ps 2>/dev/null || true
+  echo
+
+  echo "[5/8] API health"
+  if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then
+    echo "  API /health: reachable"
+  else
+    echo "  API /health: NOT REACHABLE"; issues=$((issues + 1))
+  fi
+  if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then
+    echo "  API /health/ready: reachable (DB available)"
+  else
+    echo "  API /health/ready: NOT REACHABLE (DB may be down)"; issues=$((issues + 1))
+  fi
+  echo
+
+  echo "[6/8] Database health"
+  if $COMPOSE_BIN exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; then
+    echo "  PostgreSQL: ready"
+  else
+    echo "  PostgreSQL: NOT READY"; issues=$((issues + 1))
+  fi
+  echo
+
+  echo "[7/8] Migration status"
+  local cur
+  cur="$($COMPOSE_BIN exec -T api python -c 'from alembic.config import Config; from alembic.script import ScriptDirectory; cfg=Config("alembic.ini"); print(ScriptDirectory.from_config(cfg).get_current_head())' 2>/dev/null || true)"
+  if [[ -n "$cur" ]]; then echo "  Alembic head: $cur"; else echo "  Alembic head: could not determine"; issues=$((issues + 1)); fi
+  echo
+
+  echo "[8/8] Telegram & volumes"
+  if [[ -n "$(env_get API_ID 2>/dev/null || true)" && -n "$(env_get API_HASH 2>/dev/null || true)" ]]; then
+    echo "  Telegram API_ID/API_HASH: set in .env"
+  else
+    echo "  Telegram API_ID/API_HASH: not set in .env (sync will not work)"
+    issues=$((issues + 1))
+  fi
+  $COMPOSE_BIN exec -T api sh -c 'ls -la /data/session /data/media 2>/dev/null || echo "  (volume contents not accessible)"' 2>/dev/null || true
+  echo
+
+  echo "=== Doctor complete: $issues issue(s) found ==="
+  if [[ "$issues" -gt 0 ]]; then
+    echo "Review the items above. Common fixes:"
+    echo "  - Empty API_ID/API_HASH: ./telegramfeed telegram setup"
+    echo "  - Stale env in containers: ./telegramfeed restart"
+    echo "  - API not ready: ./telegramfeed logs api"
+    echo "  - DB not ready: ./telegramfeed logs db"
+    return 1
+  fi
+  return 0
 }
 
 cmd_start() {
@@ -109,21 +217,40 @@ cmd_stop() {
   log "stopped (data preserved)."
 }
 cmd_restart() {
-  compose restart
+  # `compose restart` does NOT re-read .env, so changed env vars stay stale.
+  # Use `up -d` which recreates containers when compose config (incl. .env
+  # interpolation) changes, but does NOT rebuild images unless --build is passed.
+  compose up -d api worker db
   log "restarted."
 }
 
 cmd_update() {
-  log "Rebuilding/updating images and applying migrations (volumes preserved)..."
+  log "Updating images and applying migrations (volumes preserved)..."
   compose build
-  compose up -d
+  # `up -d` recreates containers only if config changed (e.g. .env values),
+  # without rebuilding images unless --build is passed.
+  compose up -d api worker db
   local i
   for i in $(seq 1 60); do
     compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1 && break
     sleep 2
   done
   compose run --rm migrate || die "migration failed; update aborted (volumes preserved). Check: ./telegramfeed logs migrate"
+  # Readiness gate: poll /api/v1/health/ready until the API + DB are up.
+  local ready=0
+  for i in $(seq 1 60); do
+    if curl -fsS "${BASE_URL}/api/v1/health/ready" >/dev/null 2>&1; then
+      log "API is ready."
+      ready=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$ready" -eq 0 ]]; then
+    die "API did not become ready in time. Check: ./telegramfeed logs api"
+  fi
   log "update complete. Data volumes were NOT removed."
+  log "If you changed .env values, containers were recreated to apply them."
 }
 
 cmd_backup() {
@@ -289,6 +416,7 @@ cmd_uninstall() {
 usage() {
   echo "TelegramFeed management commands:"
   echo "  start | stop | restart | status | logs [service]"
+  echo "  doctor"
   echo "  update"
   echo "  backup [file] | restore <file>"
   echo "  telegram setup | connect | status"
@@ -304,6 +432,7 @@ case "$CMD" in
   restart) cmd_restart ;;
   status) cmd_status ;;
   logs) cmd_logs "${1:-}" ;;
+  doctor) cmd_doctor ;;
   update) cmd_update ;;
   backup) cmd_backup "${1:-}" ;;
   restore) cmd_restore "${1:-}" ;;

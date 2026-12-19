@@ -6,6 +6,7 @@ const routes: RouteRecordRaw[] = [
   { path: "/", name: "feed", component: () => import("@/pages/FeedView.vue"), meta: { requiresAuth: true } },
   { path: "/login", name: "login", component: () => import("@/pages/LoginView.vue"), meta: { guestOnly: true } },
   { path: "/setup", name: "setup", component: () => import("@/pages/SetupView.vue"), meta: { guestOnly: true } },
+  { path: "/telegram-setup", name: "telegram-setup", component: () => import("@/pages/TelegramSetupView.vue"), meta: { requiresAuth: true } },
   { path: "/channels", name: "channels", component: () => import("@/pages/ChannelsView.vue"), meta: { requiresAuth: true } },
   { path: "/categories", name: "categories", component: () => import("@/pages/CategoriesView.vue"), meta: { requiresAuth: true } },
   { path: "/sync", name: "sync", component: () => import("@/pages/SyncView.vue"), meta: { requiresAuth: true } },
