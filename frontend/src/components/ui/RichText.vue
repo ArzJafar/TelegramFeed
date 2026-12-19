@@ -56,7 +56,7 @@ function sanitize(raw: string): string {
           } else {
             el.setAttribute("target", "_blank")
             el.setAttribute("rel", "noopener noreferrer")
-            const onLinkClick: EventListener = (ev: Event) => {
+            const onLinkClick = (ev: Event) => {
               const h = el.getAttribute("href")
               if (h) {
                 ev.preventDefault()
