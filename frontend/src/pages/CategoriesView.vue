@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
 import { api, type Category } from "@/api/client"
+import Card from "@/components/ui/Card.vue"
+import Button from "@/components/ui/Button.vue"
+import Input from "@/components/ui/Input.vue"
+import Icon from "@/components/Icon.vue"
 
 const categories = ref<Category[]>([])
 const name = ref("")
@@ -23,8 +27,16 @@ async function load() {
 
 async function create() {
   error.value = null
+  if (!name.value.trim()) {
+    error.value = "Enter a category name."
+    return
+  }
   try {
-    await api.createCategory({ name: name.value, slug: slug.value || name.value.toLowerCase().replace(/\s+/g, "-"), description: description.value || null })
+    await api.createCategory({
+      name: name.value.trim(),
+      slug: slug.value.trim() || name.value.trim().toLowerCase().replace(/\s+/g, "-"),
+      description: description.value.trim() || null,
+    })
     name.value = ""
     slug.value = ""
     description.value = ""
@@ -35,7 +47,7 @@ async function create() {
 }
 
 async function remove(cat: Category) {
-  if (!confirm(`Delete category "${cat.name}"? Channels will lose this category.`)) return
+  if (!window.confirm(`Delete category "${cat.name}"? Channels will lose this category.`)) return
   try {
     await api.deleteCategory(cat.id)
     await load()
@@ -48,41 +60,59 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-4xl space-y-6 p-6">
-    <h1 class="text-xl font-semibold">Categories</h1>
+  <div class="mx-auto w-full max-w-4xl p-4 sm:p-6">
+    <header class="mb-6">
+      <h1 class="text-2xl font-semibold text-surface-100">Categories</h1>
+      <p class="mt-1 text-sm text-surface-400">Group channels into topics for a cleaner feed.</p>
+    </header>
 
-    <div class="rounded-card border border-surface-800 bg-surface-900 p-4">
-      <div class="text-sm font-medium">Create category</div>
-      <div class="mt-3 flex flex-wrap items-end gap-3">
-        <div>
-          <label class="mb-1 block text-xs text-surface-400">Name</label>
-          <input v-model="name" placeholder="Technology" class="rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" @keyup.enter="create" />
+    <Card bordered class="mb-6">
+      <div class="text-sm font-medium text-surface-100">Create category</div>
+      <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Input v-model="name" label="Name" placeholder="Technology" @keyup.enter="create" />
+        <Input v-model="slug" label="Slug" placeholder="technology" />
+        <Input v-model="description" label="Description" placeholder="Optional" />
+        <div class="flex items-end">
+          <Button @click="create" :disabled="loading || !name.trim()">Create</Button>
         </div>
-        <div>
-          <label class="mb-1 block text-xs text-surface-400">Slug</label>
-          <input v-model="slug" placeholder="technology" class="rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-        </div>
-        <div>
-          <label class="mb-1 block text-xs text-surface-400">Description</label>
-          <input v-model="description" placeholder="Optional" class="rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-        </div>
-        <button @click="create" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark">Create</button>
       </div>
-      <div v-if="error" class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</div>
+      <p v-if="error" role="alert" class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</p>
+    </Card>
+
+    <div v-if="loading" class="space-y-2">
+      <Card v-for="n in 3" :key="n" bordered>
+        <div class="h-4 w-1/3 animate-pulse rounded bg-surface-800"></div>
+      </Card>
     </div>
 
-    <div v-if="loading" class="text-sm text-surface-400">Loading…</div>
-    <div v-else-if="!categories.length" class="rounded-card border border-dashed border-surface-700 p-10 text-center text-surface-400">
-      No categories yet.
+    <div v-else-if="!categories.length" class="rounded-card border border-dashed border-surface-700 p-12 text-center">
+      <div class="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-800 text-surface-400">
+        <Icon name="folder" :size="24" />
+      </div>
+      <div class="mt-3 font-medium text-surface-200">No categories yet</div>
+      <div class="mt-1 text-sm text-surface-400">Create a category to organize your channels.</div>
     </div>
+
     <ul v-else class="space-y-2">
-      <li v-for="cat in categories" :key="cat.id" class="flex items-center justify-between rounded-card border border-surface-800 bg-surface-900 px-4 py-3">
-        <div>
-          <div class="font-medium">{{ cat.name }}</div>
-          <div class="text-xs text-surface-400">{{ cat.channel_count }} channel(s) · /{{ cat.slug }}</div>
+      <Card
+        v-for="cat in categories"
+        :key="cat.id"
+        bordered
+        class="flex items-center justify-between gap-3 py-3"
+        padding="sm"
+      >
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 font-medium text-surface-100">
+            {{ cat.name }}
+            <span class="text-xs font-normal text-surface-400">/{{ cat.slug }}</span>
+          </div>
+          <div class="mt-0.5 text-xs text-surface-400">
+            {{ cat.channel_count }} channel{{ cat.channel_count === 1 ? "" : "s" }}
+            <span v-if="cat.description" class="ml-2">· {{ cat.description }}</span>
+          </div>
         </div>
-        <button @click="remove(cat)" class="rounded-lg border border-red-500/30 px-3 py-1.5 text-sm text-red-300 hover:bg-red-500/10">Delete</button>
-      </li>
+        <Button variant="danger" size="sm" @click="remove(cat)">Delete</Button>
+      </Card>
     </ul>
   </div>
 </template>

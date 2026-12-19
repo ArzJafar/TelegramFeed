@@ -1,4 +1,10 @@
-/* Vazirmatn font (SIL OFL) for Persian + Latin — self-hosted, served from /fonts */
+/* ============================================================================
+   TelegramFeed — Premium design system
+   Tokens live here as CSS custom properties so every component layer can
+   reference them consistently. Tailwind config below mirrors these values.
+   ============================================================================ */
+
+/* Vazirmatn (SIL OFL) — Persian + Latin, self-hosted from /fonts */
 @font-face {
   font-family: "Vazirmatn";
   src: url("/fonts/webfonts/Vazirmatn-Regular.woff2") format("woff2");
@@ -32,26 +38,178 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* ---- Color (dark, restrained) ---- */
+  --tf-bg: #020617;
+  --tf-surface: #0b1120;
+  --tf-surface-elevated: #0f172a;
+  --tf-border: #1e293b;
+  --tf-border-hover: #334155;
+  --tf-border-focus: #818cf8;
+
+  --tf-text: #f1f5f9;
+  --tf-text-secondary: #cbd5e1;
+  --tf-text-muted: #94a3b8;
+  --tf-text-dim: #64748b;
+
+  --tf-accent: #6366f1;
+  --tf-accent-hover: #818cf8;
+  --tf-accent-subtle: rgba(99, 102, 241, 0.12);
+
+  --tf-success: #22c55e;
+  --tf-success-subtle: rgba(34, 197, 94, 0.12);
+  --tf-warning: #f59e0b;
+  --tf-warning-subtle: rgba(245, 158, 11, 0.12);
+  --tf-error: #ef4444;
+  --tf-error-subtle: rgba(239, 68, 68, 0.12);
+
+  /* ---- Typography ---- */
+  --tf-font-sans: "Vazirmatn", "Inter", system-ui, sans-serif;
+  --tf-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --tf-text-xs: 0.75rem;
+  --tf-text-xs-lh: 1.15rem;
+  --tf-text-sm: 0.875rem;
+  --tf-text-sm-lh: 1.25rem;
+  --tf-text-base: 1rem;
+  --tf-text-base-lh: 1.5rem;
+  --tf-text-lg: 1.125rem;
+  --tf-text-lg-lh: 1.75rem;
+  --tf-text-xl: 1.25rem;
+  --tf-text-xl-lh: 1.75rem;
+  --tf-text-2xl: 1.5rem;
+  --tf-text-2xl-lh: 2rem;
+
+  /* ---- Spacing (4px base) ---- */
+  --tf-space-1: 0.25rem;
+  --tf-space-2: 0.5rem;
+  --tf-space-3: 0.75rem;
+  --tf-space-4: 1rem;
+  --tf-space-5: 1.25rem;
+  --tf-space-6: 1.5rem;
+  --tf-space-8: 2rem;
+  --tf-space-10: 2.5rem;
+  --tf-space-12: 3rem;
+  --tf-space-16: 4rem;
+
+  /* ---- Layout ---- */
+  --tf-sidebar-width: 260px;
+  --tf-sidebar-collapsed: 72px;
+  --tf-read-width: 700px;      /* comfortable reading column */
+  --tf-page-pad: 1.5rem;
+  --tf-card-radius: 0.75rem;
+  --tf-input-radius: 0.625rem;
+  --tf-button-radius: 0.625rem;
+
+  /* ---- Motion (reduced-motion friendly) ---- */
+  --tf-duration-fast: 120ms;
+  --tf-duration-base: 200ms;
+  --tf-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --tf-duration-fast: 0.01ms;
+    --tf-duration-base: 0.01ms;
+  }
+}
+
 @layer base {
   html {
-    font-family: "Vazirmatn", "Inter", system-ui, sans-serif;
+    font-family: var(--tf-font-sans);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
   body {
-    @apply bg-surface-950 text-surface-100;
+    @apply bg-[var(--tf-bg)] text-[var(--tf-text)];
   }
   [dir="rtl"] {
-    font-family: "Vazirmatn", "Inter", system-ui, sans-serif;
+    font-family: var(--tf-font-sans);
+  }
+  /* Strong focus ring for keyboard navigation */
+  :focus-visible {
+    outline: 2px solid var(--tf-border-focus);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
+
+  ::selection {
+    background: var(--tf-accent);
+    color: #ffffff;
   }
 }
 
+@layer components {
+  /* Reading typography for long-form message content */
+  .tf-read {
+    line-height: 1.75;
+    color: var(--tf-text-secondary);
+  }
+  .tf-read p {
+    margin: 0 0 0.75em 0;
+  }
+  .tf-read a {
+    color: var(--tf-accent-hover);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+    border-radius: 2px;
+    box-decoration-break: clone;
+  }
+  .tf-read code {
+    font-family: var(--tf-font-mono);
+    font-size: 0.875em;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid var(--tf-border);
+    border-radius: 0.25rem;
+    padding: 0 0.35em;
+  }
+  .tf-read pre {
+    font-family: var(--tf-font-mono);
+    font-size: 0.875em;
+    background: #020617;
+    border: 1px solid var(--tf-border);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    line-height: 1.6;
+    margin: 1em 0;
+  }
+  .tf-read pre code {
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: inherit;
+  }
+  .tf-read blockquote {
+    margin: 0;
+    padding-left: 0.75rem;
+    border-left: 2px solid var(--tf-border);
+    color: var(--tf-text-muted);
+    font-style: italic;
+  }
+  .tf-read ul,
+  .tf-read ol {
+    margin: 0.5em 0 1em 0;
+    padding-left: 1.25rem;
+  }
+  .tf-read li {
+    margin: 0.25em 0;
+  }
+  .tf-read br {
+    content: "";
+    display: block;
+    margin: 0.35em 0;
+  }
+}
+
+/* Scrollbar */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: #020617;
 }
 ::-webkit-scrollbar-thumb {
   background: #334155;
@@ -59,12 +217,6 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #475569;
-}
-
-:focus-visible {
-  outline: 2px solid #818cf8;
-  outline-offset: 2px;
-  border-radius: 0.25rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

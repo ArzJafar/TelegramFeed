@@ -14,7 +14,16 @@ from unittest.mock import MagicMock, patch
 from app.telegram.message_normalizer import normalize_message
 
 
-def _make_message(media=None, message_id=1, date=None, text="hello", views=5, forwards=1, replies=None, edit_date=None):
+def _make_message(
+    media=None,
+    message_id=1,
+    date=None,
+    text="hello",
+    views=5,
+    forwards=1,
+    replies=None,
+    edit_date=None,
+):
     """Build a minimal Telethon Message-like object."""
     msg = MagicMock()
     msg.id = message_id
@@ -29,8 +38,15 @@ def _make_message(media=None, message_id=1, date=None, text="hello", views=5, fo
     return msg
 
 
-def _media_dict(media_type="photo", mime_type="image/png", file_id="12345",
-                original_name=None, width=None, height=None, duration_sec=None):
+def _media_dict(
+    media_type="photo",
+    mime_type="image/png",
+    file_id="12345",
+    original_name=None,
+    width=None,
+    height=None,
+    duration_sec=None,
+):
     return {
         "media_type": media_type,
         "mime_type": mime_type,
@@ -71,6 +87,7 @@ def test_post_dict_has_no_media_fields():
 def test_post_model_accepts_post_data():
     """Post(**post_data) must not raise TypeError."""
     from app.models.post import Post
+
     msg = _make_message()
     result = normalize_message(msg, channel_id=-1001)
     post = Post(**result["post"])
@@ -99,8 +116,12 @@ def test_media_fields_in_media_subdict():
 
 def test_document_media_fields():
     msg = _make_message(media=object())
-    media_info = _media_dict(media_type="document", mime_type="application/pdf",
-                             original_name="report.pdf", file_id="67890")
+    media_info = _media_dict(
+        media_type="document",
+        mime_type="application/pdf",
+        original_name="report.pdf",
+        file_id="67890",
+    )
     with patch("app.telegram.message_normalizer._extract_media", return_value=media_info):
         result = normalize_message(msg, channel_id=-1001)
     assert result["media"]["mime_type"] == "application/pdf"
@@ -134,8 +155,9 @@ def test_sync_post_creation_with_media_fields():
     from app.models.post import Post
 
     msg = _make_message(media=object())
-    media_info = _media_dict(media_type="photo", mime_type="image/png",
-                             original_name="screenshot.png", file_id="67890")
+    media_info = _media_dict(
+        media_type="photo", mime_type="image/png", original_name="screenshot.png", file_id="67890"
+    )
     with patch("app.telegram.message_normalizer._extract_media", return_value=media_info):
         result = normalize_message(msg, channel_id=-1001, username="linuxor")
 

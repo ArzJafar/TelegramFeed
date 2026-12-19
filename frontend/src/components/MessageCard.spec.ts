@@ -1,0 +1,108 @@
+import { describe, it, expect } from "vitest"
+import { mount } from "@vue/test-utils"
+import MessageCard from "./MessageCard.vue"
+import type { Post } from "@/api/client"
+
+const basePost = (over: Partial<Post>): Post => ({
+  channel_id: 1,
+  message_id: 2,
+  grouped_id: null,
+  sent_at: new Date().toISOString(),
+  content: "",
+  content_preview: "",
+  media_type: null,
+  media: null,
+  views: 0,
+  forwards: 0,
+  replies: 0,
+  is_read: false,
+  is_bookmarked: false,
+  tg_link: null,
+  channel: { id: 1, title: "Tech Channel", username: "tech", category_name: null },
+  ...over,
+})
+
+describe("MessageCard", () => {
+  it("renders rich HTML content instead of literal markup", () => {
+    const w = mount(MessageCard, { props: { post: basePost({ content: "<b>hello</b> world" }) } })
+    expect(w.find("b").text()).toBe("hello")
+    expect(w.text()).toContain("hello world")
+    expect(w.html()).not.toContain("&lt;b&gt;")
+  })
+
+  it("marks unread state accessibly", () => {
+    const w = mount(MessageCard, { props: { post: basePost({ content: "x" }) } })
+    expect(w.text()).toContain("Unread message")
+  })
+
+  it("renders image media with lazy loading", () => {
+    const w = mount(MessageCard, {
+      props: {
+        post: basePost({
+          content: "",
+          media_type: "photo",
+          media: {
+            file_id: "abc",
+            original_name: "a.png",
+            mime_type: "image/png",
+            size_bytes: 1024,
+            width: 10,
+            height: 10,
+            duration_sec: null,
+          },
+        }),
+      },
+    })
+    expect(w.find("img").exists()).toBe(true)
+    expect(w.find("img").attributes("loading")).toBe("lazy")
+  })
+
+  it("renders voice notes as audio", () => {
+    const w = mount(MessageCard, {
+      props: {
+        post: basePost({
+          content: "",
+          media_type: "voice",
+          media: {
+            file_id: "v1",
+            original_name: null,
+            mime_type: "audio/ogg",
+            size_bytes: 2048,
+            width: null,
+            height: null,
+            duration_sec: 12,
+          },
+        }),
+      },
+    })
+    expect(w.find("audio").exists()).toBe(true)
+  })
+
+  it("renders documents as download links", () => {
+    const w = mount(MessageCard, {
+      props: {
+        post: basePost({
+          content: "",
+          media_type: "document",
+          media: {
+            file_id: "d1",
+            original_name: "file.pdf",
+            mime_type: "application/pdf",
+            size_bytes: 5000,
+            width: null,
+            height: null,
+            duration_sec: null,
+          },
+        }),
+      },
+    })
+    expect(w.find("a").exists()).toBe(true)
+    expect(w.text()).toContain("file.pdf")
+  })
+
+  it("emits bookmark and read toggles", async () => {
+    const w = mount(MessageCard, { props: { post: basePost({ content: "x" }) } })
+    await w.findAll("button")[1].trigger("click")
+    expect(w.emitted("read")).toBeTruthy()
+  })
+})

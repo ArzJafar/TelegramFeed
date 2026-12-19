@@ -7,6 +7,7 @@ worker's SessionLocal (app.core.db) and the API agree. Telegram credentials are 
 needed to prove queue/processing/restart mechanics: without credentials a job is
 marked failed, but pending -> running -> terminal and restart-resume are exercised.
 """
+
 import os
 
 import pytest
@@ -33,9 +34,15 @@ async def engine():
         await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
         await conn.execute(text("CREATE SCHEMA public"))
     import subprocess
+
     backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    subprocess.run(["alembic", "upgrade", "head"], cwd=backend_dir,
-                   env={**os.environ, "DATABASE_URL": PG_DSN}, check=True, capture_output=True)
+    subprocess.run(
+        ["alembic", "upgrade", "head"],
+        cwd=backend_dir,
+        env={**os.environ, "DATABASE_URL": PG_DSN},
+        check=True,
+        capture_output=True,
+    )
     yield engine
     await engine.dispose()
 
@@ -50,12 +57,20 @@ async def test_worker_processes_and_restart_resumes():
         await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
         await conn.execute(text("CREATE SCHEMA public"))
     import subprocess
-    subprocess.run(["alembic", "upgrade", "head"], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                   env={**os.environ, "DATABASE_URL": PG_DSN}, check=True, capture_output=True)
+
+    subprocess.run(
+        ["alembic", "upgrade", "head"],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        env={**os.environ, "DATABASE_URL": PG_DSN},
+        check=True,
+        capture_output=True,
+    )
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
-        r = await c.post("/api/v1/auth/setup", json={"username": "admin", "password": "supersecret1"})
+        r = await c.post(
+            "/api/v1/auth/setup", json={"username": "admin", "password": "supersecret1"}
+        )
         assert r.status_code == 201, r.text
 
         async with SessionLocal() as session:
@@ -69,7 +84,9 @@ async def test_worker_processes_and_restart_resumes():
         await _run_job(SyncJob(id=job_id, channel_id=-1001, mode="manual", status="pending"))
 
         async with SessionLocal() as session:
-            job = (await session.execute(select(SyncJob).where(SyncJob.id == job_id))).scalar_one_or_none()
+            job = (
+                await session.execute(select(SyncJob).where(SyncJob.id == job_id))
+            ).scalar_one_or_none()
             assert job.status in ("ok", "failed"), f"job still {job.status}"
             assert job.finished_at is not None
 
@@ -83,6 +100,8 @@ async def test_worker_processes_and_restart_resumes():
         await _run_job(SyncJob(id=job2_id, channel_id=-1001, mode="manual", status="pending"))
 
         async with SessionLocal() as session:
-            job2 = (await session.execute(select(SyncJob).where(SyncJob.id == job2_id))).scalar_one_or_none()
+            job2 = (
+                await session.execute(select(SyncJob).where(SyncJob.id == job2_id))
+            ).scalar_one_or_none()
             assert job2.status in ("ok", "failed")
             assert job2.finished_at is not None

@@ -16,7 +16,7 @@ router = APIRouter(prefix="/categories", tags=["categories"])
 @router.get("", response_model=List[CategoryOut], tags=["categories"])
 async def list_categories(
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     service = CategoryService(session)
     categories = await service.list_categories()
@@ -29,7 +29,7 @@ async def list_categories(
 async def create_category(
     payload: CategoryCreate,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = CategoryService(session)
     if await service.get_by_slug(payload.slug):
@@ -45,7 +45,7 @@ async def update_category(
     category_id: int,
     payload: CategoryUpdate,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = CategoryService(session)
     fields = payload.model_dump(exclude_unset=True)
@@ -59,7 +59,7 @@ async def update_category(
 async def delete_category(
     category_id: int,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = CategoryService(session)
     ok = await service.delete_category(category_id, default_category_id=1)

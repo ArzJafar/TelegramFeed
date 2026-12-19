@@ -6,7 +6,13 @@ from typing import Any, Optional
 class AppError(Exception):
     """Base application error."""
 
-    def __init__(self, message: str, code: str = "app_error", status_code: int = 500, details: Optional[Any] = None):
+    def __init__(
+        self,
+        message: str,
+        code: str = "app_error",
+        status_code: int = 500,
+        details: Optional[Any] = None,
+    ):
         super().__init__(message)
         self.message = message
         self.code = code

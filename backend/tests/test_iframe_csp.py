@@ -7,6 +7,7 @@ Verifies:
 - Production does not use wildcard CORS.
 - APP_BASE_PATH / PUBLIC_BASE_URL are read from config.
 """
+
 import app.main as m
 import pytest
 from app.core.config import get_settings

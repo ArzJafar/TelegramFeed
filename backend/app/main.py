@@ -113,7 +113,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled error: %s", exc)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"error": {"code": "internal_error", "message": "Internal server error", "details": None}},
+        content={
+            "error": {"code": "internal_error", "message": "Internal server error", "details": None}
+        },
     )
 
 
@@ -135,9 +137,7 @@ app.include_router(telegram.router, prefix=v1_prefix)
 # response so clients (and tests) can distinguish a missing API endpoint from the
 # client-side app. Static assets are served at /assets to match the built frontend.
 
-FRONTEND_DIST = Path(
-    os.environ.get("FRONTEND_DIST", "/app/frontend-dist")
-)
+FRONTEND_DIST = Path(os.environ.get("FRONTEND_DIST", "/app/frontend-dist"))
 if not (FRONTEND_DIST / "index.html").exists():
     # dev fallback: repository frontend/dist
     _dev = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

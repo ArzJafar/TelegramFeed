@@ -35,20 +35,40 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install dependencies
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies (full runtime + test)
         run: |
           cd backend
           pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest pytest-asyncio httpx ruff aiosqlite pip-audit
-      - name: Lint
-        run: cd backend && ruff check && ruff format --check
-      - name: Vulnerability scan
-        run: cd backend && pip-audit -r requirements.txt
+          sudo apt-get update && sudo apt-get install -y postgresql-client-16
+      - name: Lint (ruff check + format check)
+        run: |
+          cd backend
+          ruff check
+          ruff format --check
+      - name: Validate migrations (apply to empty database)
+        run: |
+          cd backend
+          alembic upgrade head
+      - name: Backup/restore round-trip test (real pg_dump/pg_restore)
+        run: |
+          cd backend
+          pytest tests/test_backup_restore.py -v
       - name: Run tests (SQLite + real PostgreSQL)
-        run: cd backend && pytest tests/ --ignore=tests/test_worker_lifecycle.py
+        run: |
+          cd backend
+          pytest tests/ --ignore=tests/test_worker_lifecycle.py
       - name: Run worker lifecycle test (real PostgreSQL)
-        run: cd backend && pytest tests/test_worker_lifecycle.py
+        run: |
+          cd backend
+          pytest tests/test_worker_lifecycle.py
+      - name: Vulnerability scan
+        run: |
+          cd backend
+          pip-audit -r requirements.txt
 
   frontend:
     runs-on: ubuntu-latest
@@ -62,18 +82,33 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: cd frontend && npm ci
-      - name: Type check
-        run: cd frontend && npx vue-tsc --noEmit
-      - name: Build
+      - name: ESLint
+        run: cd frontend && npm run lint
+      - name: TypeScript check
+        run: cd frontend && npm run typecheck
+      - name: Unit tests (Vitest)
+        run: cd frontend && npm run test
+      - name: Production build
         run: cd frontend && npm run build
 
-  docker:
+  infra:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Compose config
+      - name: Validate Docker Compose config
         run: docker compose config -q
-      - name: Build image
+      - name: Validate setup/CLI shell scripts
+        run: |
+          bash -n setup.sh
+          bash -n telegramfeed
+      - name: Validate environment example covers required vars
+        run: |
+          set -euo pipefail
+          test -f .env.example
+          for key in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB API_ID API_HASH SECRET_KEY PUBLIC_BASE_URL; do
+            grep -q "^${key}=" .env.example || { echo "Missing ${key} in .env.example"; exit 1; }
+          done
+      - name: Build backend image (includes frontend build)
         run: docker build -t telegramfeed:test -f backend/Dockerfile .
 
   backup-restore:
@@ -92,27 +127,32 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed_test
+      DATABASE_URL: postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed_test
     steps:
       - uses: actions/checkout@v4
-      - name: Apply migrations to empty DB
-        env:
-          DATABASE_URL: postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed_test
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install full runtime + test deps + postgres client
         run: |
           cd backend
-          pip install --quiet alembic asyncpg
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio httpx
+          sudo apt-get update && sudo apt-get install -y postgresql-client-16
+      - name: Apply migrations to empty database
+        run: |
+          cd backend
           alembic upgrade head
-      - name: Backup
+      - name: Real backup/restore round-trip (pg_dump -> fresh DB -> verify)
         run: |
-          pg_dump -h localhost -U telegramfeed -d telegramfeed_test -Fc -f /tmp/backup.dump
-          test -s /tmp/backup.dump
-      - name: Restore to fresh DB and verify
-        run: |
-          psql -h localhost -U telegramfeed -d postgres -c "DROP DATABASE IF EXISTS telegramfeed_restore;"
-          psql -h localhost -U telegramfeed -d postgres -c "CREATE DATABASE telegramfeed_restore;"
-          pg_restore -h localhost -U telegramfeed -d telegramfeed_restore /tmp/backup.dump
-          TABLES=$(psql -h localhost -U telegramfeed -d telegramfeed_restore -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
-          echo "restored tables: $TABLES"
-          test "$TABLES" -ge 10
+          cd backend
+          pytest tests/test_backup_restore.py -v
 
   security:
     runs-on: ubuntu-latest

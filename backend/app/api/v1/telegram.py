@@ -63,7 +63,12 @@ async def telegram_status(
     state = svc._state()
     authorized = bool(state.get("authorized"))
     needs_phone = configured and not authorized and not state.get("phone")
-    needs_code = configured and bool(state.get("phone")) and not authorized and not state.get("needs_password")
+    needs_code = (
+        configured
+        and bool(state.get("phone"))
+        and not authorized
+        and not state.get("needs_password")
+    )
     needs_password = configured and bool(state.get("needs_password")) and not authorized
     return TelegramStatusOut(
         configured=configured,
@@ -74,7 +79,9 @@ async def telegram_status(
     )
 
 
-@router.post("/setup", response_model=TelegramResponse, status_code=status.HTTP_200_OK, tags=["telegram"])
+@router.post(
+    "/setup", response_model=TelegramResponse, status_code=status.HTTP_200_OK, tags=["telegram"]
+)
 async def telegram_setup(
     payload: TelegramSetupIn,
     current_user: User = Depends(require_admin),
@@ -86,7 +93,9 @@ async def telegram_setup(
     if not env_path.exists():
         env_path = Path("backend/.env")
     if not env_path.exists():
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=".env not found")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=".env not found"
+        )
 
     lines = env_path.read_text(encoding="utf-8").splitlines()
     out = []
@@ -108,7 +117,10 @@ async def telegram_setup(
     env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
     env_path.chmod(0o600)
 
-    return TelegramResponse(ok=True, detail="API credentials saved. Restart containers to apply (./telegramfeed restart).")
+    return TelegramResponse(
+        ok=True,
+        detail="API credentials saved. Restart containers to apply (./telegramfeed restart).",
+    )
 
 
 @router.post("/connect/start", response_model=TelegramResponse, tags=["telegram"])
@@ -119,14 +131,15 @@ async def telegram_connect_start(
     """Send a login code to the user's phone number."""
     svc = _auth_service(current_user)
     if not svc.is_configured():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Telegram API_ID/API_HASH not configured")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Telegram API_ID/API_HASH not configured",
+        )
     try:
         await svc.send_code(payload.phone)
         return TelegramResponse(ok=True, detail="Code sent. Enter it in the next step.")
     except TelegramAuthError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message
-        ) from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
 
 
 @router.post("/connect/code", response_model=TelegramResponse, tags=["telegram"])
@@ -142,9 +155,7 @@ async def telegram_connect_code(
             return TelegramResponse(ok=True, detail="Two-step verification password required.")
         return TelegramResponse(ok=True, detail="Telegram connected successfully.")
     except TelegramAuthError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message
-        ) from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
 
 
 @router.post("/connect/password", response_model=TelegramResponse, tags=["telegram"])
@@ -158,9 +169,7 @@ async def telegram_connect_password(
         await svc.sign_in_with_password(payload.password)
         return TelegramResponse(ok=True, detail="Telegram connected successfully (2FA verified).")
     except TelegramAuthError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message
-        ) from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
 
 
 @router.post("/disconnect", response_model=TelegramResponse, tags=["telegram"])

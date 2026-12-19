@@ -59,6 +59,28 @@ export const useFeedStore = defineStore("feed", () => {
     fetchFeed()
   }
 
+  function setBookmarked(state?: boolean) {
+    bookmarked.value = state
+    page.value = 1
+    fetchFeed()
+  }
+
+  function setSort(value: string) {
+    sort.value = value
+    page.value = 1
+    fetchFeed()
+  }
+
+  function resetFilters() {
+    search.value = ""
+    channel_id.value = undefined
+    category_id.value = undefined
+    is_read.value = undefined
+    bookmarked.value = undefined
+    page.value = 1
+    fetchFeed()
+  }
+
   function setReadState(state?: boolean) {
     is_read.value = state
     page.value = 1
@@ -82,6 +104,6 @@ export const useFeedStore = defineStore("feed", () => {
   return {
     items, total, page, page_size, pages, loading, error,
     search, channel_id, category_id, is_read, bookmarked, sort,
-    fetchFeed, applySearch, setChannel, setCategory, setReadState, toggleBookmark, markRead,
+    fetchFeed, applySearch, setChannel, setCategory, setReadState, setBookmarked, setSort, resetFilters, toggleBookmark, markRead,
   }
 })

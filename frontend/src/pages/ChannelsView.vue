@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
 import { api, type Channel, type Category } from "@/api/client"
+import Card from "@/components/ui/Card.vue"
+import Button from "@/components/ui/Button.vue"
+import Input from "@/components/ui/Input.vue"
+import Badge from "@/components/ui/Badge.vue"
+import Icon from "@/components/Icon.vue"
 
 const channels = ref<Channel[]>([])
 const categories = ref<Category[]>([])
@@ -9,6 +14,10 @@ const category_id = ref<number | undefined>()
 const description = ref("")
 const loading = ref(false)
 const error = ref<string | null>(null)
+const syncingId = ref<number | null>(null)
+
+const selectCls =
+  "w-full rounded-input border border-surface-700 bg-surface-900 px-3 py-2 text-sm text-surface-100 transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
 
 async function load() {
   loading.value = true
@@ -26,10 +35,19 @@ async function load() {
 
 async function add() {
   error.value = null
+  if (!username.value.trim()) {
+    error.value = "Enter a channel username or URL."
+    return
+  }
   try {
-    await api.createChannel({ username: username.value, category_id: category_id.value || null, description: description.value || null })
+    await api.createChannel({
+      username: username.value.trim(),
+      category_id: category_id.value || null,
+      description: description.value.trim() || null,
+    })
     username.value = ""
     description.value = ""
+    category_id.value = undefined
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : "Failed to add channel"
@@ -46,16 +64,19 @@ async function toggleEnabled(ch: Channel) {
 }
 
 async function sync(ch: Channel) {
+  syncingId.value = ch.id
   try {
     await api.syncChannel(ch.id)
     setTimeout(load, 2000)
   } catch (e) {
     error.value = e instanceof Error ? e.message : "Sync failed"
+  } finally {
+    syncingId.value = null
   }
 }
 
 async function remove(ch: Channel) {
-  if (!confirm(`Remove channel "${ch.title}"?`)) return
+  if (!window.confirm(`Remove channel "${ch.title}"?`)) return
   try {
     await api.deleteChannel(ch.id)
     await load()
@@ -68,94 +89,78 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-4xl space-y-6 p-6">
-    <h1 class="text-xl font-semibold">Manage Channels</h1>
+  <div class="mx-auto w-full max-w-4xl p-4 sm:p-6">
+    <header class="mb-6">
+      <h1 class="text-2xl font-semibold text-surface-100">Channels</h1>
+      <p class="mt-1 text-sm text-surface-400">Manage the Telegram channels and categories in your feed.</p>
+    </header>
 
-    <!-- Add channel -->
-    <div class="rounded-card border border-surface-800 bg-surface-900 p-4">
-      <div class="text-sm font-medium">Add a public Telegram channel</div>
-      <div class="mt-3 flex flex-wrap items-end gap-3">
-        <div class="min-w-[240px] flex-1">
-          <label class="mb-1 block text-xs text-surface-400">Username or URL</label>
-          <input
-            v-model="username"
-            placeholder="@channel or https://t.me/channel"
-            class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm"
-            @keyup.enter="add"
-          />
-        </div>
-        <div class="min-w-[180px]">
-          <label class="mb-1 block text-xs text-surface-400">Category</label>
-          <select v-model="category_id" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm">
+    <Card bordered class="mb-6">
+      <div class="text-sm font-medium text-surface-100">Add a public channel</div>
+      <p class="mt-1 text-xs text-surface-400">Use a @username or a t.me link.</p>
+      <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Input v-model="username" label="Username or URL" placeholder="@channel" />
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-surface-300">Category</label>
+          <select v-model="category_id" :class="selectCls">
             <option :value="undefined">None</option>
             <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
         </div>
-        <div class="min-w-[200px] flex-1">
-          <label class="mb-1 block text-xs text-surface-400">Description (note)</label>
-          <input v-model="description" placeholder="Optional" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
+        <Input v-model="description" label="Description (optional)" placeholder="Note" />
+        <div class="flex items-end">
+          <Button @click="add" :disabled="loading || !username.trim()">Add channel</Button>
         </div>
-        <button @click="add" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark">
-          Add
-        </button>
       </div>
-      <div v-if="error" class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</div>
+      <p v-if="error" role="alert" class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</p>
+    </Card>
+
+    <div v-if="loading" class="space-y-3">
+      <Card v-for="n in 3" :key="n" bordered>
+        <div class="h-4 w-1/3 animate-pulse rounded bg-surface-800"></div>
+        <div class="mt-3 h-3 w-2/3 animate-pulse rounded bg-surface-800/60"></div>
+      </Card>
     </div>
 
-    <!-- Channel list -->
-    <div v-if="loading" class="text-sm text-surface-400">Loading…</div>
-    <div v-else-if="!channels.length" class="rounded-card border border-dashed border-surface-700 p-10 text-center text-surface-400">
-      No channels yet. Add one above.
+    <div v-else-if="!channels.length" class="rounded-card border border-dashed border-surface-700 p-12 text-center">
+      <div class="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-800 text-surface-400">
+        <Icon name="channels" :size="24" />
+      </div>
+      <div class="mt-3 font-medium text-surface-200">No channels yet</div>
+      <div class="mt-1 text-sm text-surface-400">Add a public channel above to start syncing it.</div>
     </div>
+
     <div v-else class="space-y-3">
-      <div v-for="ch in channels" :key="ch.id" class="rounded-card border border-surface-800 bg-surface-900 p-4">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <span class="font-medium">{{ ch.title }}</span>
-              <span v-if="ch.username" class="text-xs text-surface-400">@{{ ch.username }}</span>
-              <span
-                class="rounded px-2 py-0.5 text-xs"
-                :class="ch.is_enabled ? 'bg-green-500/10 text-green-300' : 'bg-surface-800 text-surface-400'"
-              >
-                {{ ch.is_enabled ? "enabled" : "disabled" }}
-              </span>
-              <span
-                v-if="ch.last_sync_status"
-                class="rounded px-2 py-0.5 text-xs"
-                :class="ch.last_sync_status === 'ok' ? 'bg-green-500/10 text-green-300' : 'bg-yellow-500/10 text-yellow-300'"
-              >
-                {{ ch.last_sync_status }}
-              </span>
-            </div>
-            <div class="mt-1 text-xs text-surface-400">
-              <span v-if="ch.category_name">{{ ch.category_name }} · </span>
-              last sync: {{ ch.last_sync_at ? new Date(ch.last_sync_at).toLocaleString() : "never" }}
-              <span v-if="ch.last_sync_error" class="ml-2 text-red-300">{{ ch.last_sync_error }}</span>
-            </div>
-          </div>
+      <Card v-for="ch in channels" :key="ch.id" bordered class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <button
-              @click="sync(ch)"
-              class="rounded-lg border border-surface-700 px-3 py-1.5 text-sm hover:bg-surface-800"
+            <span class="font-medium text-surface-100">{{ ch.title }}</span>
+            <span v-if="ch.username" class="text-xs text-surface-400">@{{ ch.username }}</span>
+            <Badge :variant="ch.is_enabled ? 'success' : 'default'" size="sm">
+              {{ ch.is_enabled ? "enabled" : "disabled" }}
+            </Badge>
+            <Badge
+              v-if="ch.last_sync_status"
+              :variant="ch.last_sync_status === 'ok' ? 'success' : 'warning'"
+              size="sm"
             >
-              Sync
-            </button>
-            <button
-              @click="toggleEnabled(ch)"
-              class="rounded-lg border border-surface-700 px-3 py-1.5 text-sm hover:bg-surface-800"
-            >
-              {{ ch.is_enabled ? "Disable" : "Enable" }}
-            </button>
-            <button
-              @click="remove(ch)"
-              class="rounded-lg border border-red-500/30 px-3 py-1.5 text-sm text-red-300 hover:bg-red-500/10"
-            >
-              Remove
-            </button>
+              {{ ch.last_sync_status }}
+            </Badge>
+          </div>
+          <div class="mt-1 text-xs text-surface-400">
+            <span v-if="ch.category_name">{{ ch.category_name }} · </span>
+            last sync: {{ ch.last_sync_at ? new Date(ch.last_sync_at).toLocaleString() : "never" }}
+            <span v-if="ch.last_sync_error" class="ml-2 text-red-300">{{ ch.last_sync_error }}</span>
           </div>
         </div>
-      </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" :loading="syncingId === ch.id" @click="sync(ch)">Sync</Button>
+          <Button variant="outline" size="sm" @click="toggleEnabled(ch)">
+            {{ ch.is_enabled ? "Disable" : "Enable" }}
+          </Button>
+          <Button variant="danger" size="sm" @click="remove(ch)">Remove</Button>
+        </div>
+      </Card>
     </div>
   </div>
 </template>

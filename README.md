@@ -425,7 +425,37 @@ npm run build
 
 # Preview the production build
 npm run preview
+
+# Run the dev server (http://localhost:5173)
+npm run dev
 ```
+
+### Running the frontend in development
+
+Run the backend and the frontend dev server as two processes:
+
+```bash
+# terminal 1 — backend API on :8000
+cd backend && uvicorn app.main:app --reload --port 8000
+
+# terminal 2 — frontend dev server on :5173
+cd frontend && npm run dev
+```
+
+The Vite dev server proxies `/api` to `http://localhost:8000`, so the browser only ever
+talks to `http://localhost:5173` (same origin, no CORS or cookie issues). The proxy is
+dev-only and lives in `frontend/vite.config.ts`.
+
+### Development vs. production
+
+- **Development:** two origins — frontend `http://localhost:5173` (Vite dev, with the
+  `/api` proxy) and backend `http://localhost:8000` (Uvicorn). Hot reload and source maps.
+- **Production:** a single origin — one URL (e.g. `http://localhost:8000`) where FastAPI
+  serves the built SPA, `/assets/*`, and `/api/v1/*` together. The Docker image is
+  multi-stage: it builds the Vue frontend and ships `dist` inside the API container, so
+  there is no separate frontend server or proxy in production. Deep SPA routes (e.g.
+  `/channels`) fall back to `index.html`; unknown `/api/v1/*` paths return JSON 404
+  (not the SPA shell).
 
 ### Full stack (Docker)
 

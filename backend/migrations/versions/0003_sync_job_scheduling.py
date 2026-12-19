@@ -17,7 +17,9 @@ depends_on = None
 def upgrade() -> None:
     with op.batch_alter_table("sync_jobs") as batch_op:
         batch_op.add_column(sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"))
-        batch_op.add_column(sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="5"))
+        batch_op.add_column(
+            sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="5")
+        )
         batch_op.add_column(sa.Column("run_after", sa.DateTime(timezone=True), nullable=True))
         batch_op.add_column(sa.Column("lease_until", sa.DateTime(timezone=True), nullable=True))
         batch_op.add_column(sa.Column("lease_owner", sa.String(255), nullable=True))

@@ -517,6 +517,11 @@ cmd_restore() {
   # 8. Restore PostgreSQL (db must stay up).
   step "Restoring PostgreSQL database"
   compose cp "$tmp/db.dump" "telegramfeed-db:/tmp/restore.dump" >/dev/null 2>&1 || die "Failed to copy database dump to the db container."
+  # Validate the archive header/index before any destructive --clean restore so a
+  # corrupt dump cannot leave the database partially wiped.
+  if ! compose exec -T db sh -c "pg_restore -l /tmp/restore.dump >/dev/null" >/dev/null 2>&1; then
+    die "Backup validation failed: database dump is corrupt or not a valid pg_dump archive. Aborting before restore. Safety backup: $safety"
+  fi
   if ! compose exec -T db sh -c "pg_restore -U '$PG_USER' -d '$PG_DB' --clean --if-exists --no-owner /tmp/restore.dump" >/dev/null 2>&1; then
     die "Database restore failed. Safety backup: $safety. Recovery: restore the safety backup, then re-run migrations."
   fi

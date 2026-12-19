@@ -13,9 +13,9 @@ import re
 # Arabic/Persian character normalization map
 CHAR_MAP = {
     # Arabic yeh -> Persian yeh
-    "\u064A": "\u06CC",  # ي -> ی
+    "\u064a": "\u06cc",  # ي -> ی
     # Arabic kaf -> Persian kaf
-    "\u0643": "\u06A9",  # ك -> ک
+    "\u0643": "\u06a9",  # ك -> ک
     # Arabic alef with hamza below/above variants -> plain alef
     "\u0622": "\u0627",  # آ -> ا
     "\u0625": "\u0627",  # إِ -> ا
@@ -23,17 +23,33 @@ CHAR_MAP = {
     # Teh marbuta -> heh
     "\u0629": "\u0647",  # ة -> ه
     # Arabic-Indic digits -> Western
-    "\u0660": "0", "\u0661": "1", "\u0662": "2", "\u0663": "3", "\u0664": "4",
-    "\u0665": "5", "\u0666": "6", "\u0667": "7", "\u0668": "8", "\u0669": "9",
+    "\u0660": "0",
+    "\u0661": "1",
+    "\u0662": "2",
+    "\u0663": "3",
+    "\u0664": "4",
+    "\u0665": "5",
+    "\u0666": "6",
+    "\u0667": "7",
+    "\u0668": "8",
+    "\u0669": "9",
     # Extended Arabic-Indic digits
-    "\u06F0": "0", "\u06F1": "1", "\u06F2": "2", "\u06F3": "3", "\u06F4": "4",
-    "\u06F5": "5", "\u06F6": "6", "\u06F7": "7", "\u06F8": "8", "\u06F9": "9",
+    "\u06f0": "0",
+    "\u06f1": "1",
+    "\u06f2": "2",
+    "\u06f3": "3",
+    "\u06f4": "4",
+    "\u06f5": "5",
+    "\u06f6": "6",
+    "\u06f7": "7",
+    "\u06f8": "8",
+    "\u06f9": "9",
 }
 
 # Zero-width characters to remove or normalize
-ZWNJ = "\u200C"  # zero-width non-joiner
-ZWJ = "\u200D"   # zero-width joiner
-BOM = "\uFEFF"
+ZWNJ = "\u200c"  # zero-width non-joiner
+ZWJ = "\u200d"  # zero-width joiner
+BOM = "\ufeff"
 
 
 def normalize_text(text: str) -> str:

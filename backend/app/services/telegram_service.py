@@ -73,7 +73,10 @@ class TelegramAuthService:
             )
         except PhoneNumberInvalidError as exc:
             await client.disconnect()
-            raise TelegramAuthError("Invalid phone number. Include country code, e.g. +989123456789.", code="invalid_phone") from exc
+            raise TelegramAuthError(
+                "Invalid phone number. Include country code, e.g. +989123456789.",
+                code="invalid_phone",
+            ) from exc
         except FloodWaitError as exc:
             await client.disconnect()
             raise TelegramAuthError(
@@ -90,19 +93,29 @@ class TelegramAuthService:
         phone = state.get("phone")
         phone_code_hash = state.get("phone_code_hash")
         if client is None or not phone or not phone_code_hash:
-            raise TelegramAuthError("No auth flow in progress. Start with phone number first.", code="no_flow")
+            raise TelegramAuthError(
+                "No auth flow in progress. Start with phone number first.", code="no_flow"
+            )
         try:
             await client.sign_in(phone=phone, code=code, phone_code_hash=phone_code_hash)
         except PhoneCodeInvalidError as exc:
-            raise TelegramAuthError("Invalid code. Please check and try again.", code="invalid_code") from exc
+            raise TelegramAuthError(
+                "Invalid code. Please check and try again.", code="invalid_code"
+            ) from exc
         except PhoneCodeExpiredError as exc:
-            raise TelegramAuthError("Code expired. Request a new one.", code="code_expired") from exc
+            raise TelegramAuthError(
+                "Code expired. Request a new one.", code="code_expired"
+            ) from exc
         except SessionPasswordNeededError as exc:
             # 2FA is enabled; caller must provide the password next.
             state["needs_password"] = True
-            raise TelegramAuthError("Two-step verification password required.", code="two_step_needed") from exc
+            raise TelegramAuthError(
+                "Two-step verification password required.", code="two_step_needed"
+            ) from exc
         except Exception as exc:
-            raise TelegramAuthError(f"Code verification failed: {exc}", code="verify_failed") from exc
+            raise TelegramAuthError(
+                f"Code verification failed: {exc}", code="verify_failed"
+            ) from exc
 
     async def sign_in_with_password(self, password: str) -> None:
         """Complete sign-in with the 2FA password."""
@@ -111,13 +124,17 @@ class TelegramAuthService:
         if client is None:
             raise TelegramAuthError("No auth flow in progress.", code="no_flow")
         if not state.get("needs_password"):
-            raise TelegramAuthError("No two-step verification step pending.", code="no_password_step")
+            raise TelegramAuthError(
+                "No two-step verification step pending.", code="no_password_step"
+            )
         try:
             await client.sign_in(password=password)
             state["needs_password"] = False
             state["authorized"] = True
         except Exception as exc:
-            raise TelegramAuthError(f"Two-step verification failed: {exc}", code="password_failed") from exc
+            raise TelegramAuthError(
+                f"Two-step verification failed: {exc}", code="password_failed"
+            ) from exc
 
     async def ensure_authorized(self) -> bool:
         """Return True if a client is authorized and usable."""
@@ -134,6 +151,7 @@ class TelegramAuthService:
 
     def _session_file(self):
         from pathlib import Path
+
         p = Path(settings.session_path)
         p.mkdir(parents=True, exist_ok=True)
         return p / f"{settings.session_name}.session"

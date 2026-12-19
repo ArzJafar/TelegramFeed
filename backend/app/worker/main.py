@@ -96,16 +96,18 @@ async def _enqueue_auto_sync(session, now: datetime) -> int:
     interval = max(settings.sync_interval_seconds, 60)
     enqueued = 0
     for ch in channels:
-        due = ch.last_sync_at is None or (
-            now - (ch.last_sync_at or now)
-        ).total_seconds() >= interval
+        due = (
+            ch.last_sync_at is None or (now - (ch.last_sync_at or now)).total_seconds() >= interval
+        )
         if not due:
             continue
         existing = await session.execute(
-            select(SyncJob).where(
+            select(SyncJob)
+            .where(
                 SyncJob.channel_id == ch.id,
                 SyncJob.status.in_(["pending", "running"]),
-            ).limit(1)
+            )
+            .limit(1)
         )
         if existing.scalar_one_or_none() is not None:
             continue
@@ -129,10 +131,16 @@ async def _maybe_enqueue_reconcile(session, now: datetime, state: dict) -> None:
     last = state.get("last_reconcile")
     if last is None or (now - last).total_seconds() >= RECONCILE_EVERY_SECONDS:
         existing = await session.execute(
-            select(SyncJob).where(SyncJob.mode == "reconcile", SyncJob.status.in_(["pending", "running"])).limit(1)
+            select(SyncJob)
+            .where(SyncJob.mode == "reconcile", SyncJob.status.in_(["pending", "running"]))
+            .limit(1)
         )
         if existing.scalar_one_or_none() is None:
-            session.add(SyncJob(mode="reconcile", status="pending", requested_by="scheduler", max_attempts=3))
+            session.add(
+                SyncJob(
+                    mode="reconcile", status="pending", requested_by="scheduler", max_attempts=3
+                )
+            )
             await session.commit()
             state["last_reconcile"] = now
 
@@ -150,7 +158,9 @@ async def _run_job(job: SyncJob) -> None:
 
         try:
             if job.mode == "reconcile" or job.channel_id is None:
-                stats = await sync_service.reconcile_all(limit_per_channel=settings.sync_history_limit)
+                stats = await sync_service.reconcile_all(
+                    limit_per_channel=settings.sync_history_limit
+                )
                 result.status = "ok"
                 result.error = None
             else:
@@ -192,7 +202,10 @@ async def _run_job(job: SyncJob) -> None:
             await session.commit()
             logger.info(
                 "Sync job %s finished: mode=%s status=%s attempts=%s",
-                job.id, job.mode, result.status, job.attempts,
+                job.id,
+                job.mode,
+                result.status,
+                job.attempts,
             )
         except Exception as exc:
             logger.exception("Sync job %s failed: %s", job.id, exc)

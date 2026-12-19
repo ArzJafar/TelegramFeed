@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { ref, computed } from "vue"
+import { computed, ref } from "vue"
 import { useRouter } from "vue-router"
 import { api } from "@/api/client"
+import Card from "@/components/ui/Card.vue"
+import Button from "@/components/ui/Button.vue"
+import Input from "@/components/ui/Input.vue"
+import Badge from "@/components/ui/Badge.vue"
+import Icon from "@/components/Icon.vue"
 
 const router = useRouter()
 const error = ref<string | null>(null)
@@ -20,6 +25,10 @@ const needsPhone = ref(false)
 const needsCode = ref(false)
 const needsPassword = ref(false)
 
+const steps = ["credentials", "phone", "code", "password"] as const
+const stepIndex = computed(() => Math.max(0, steps.indexOf(step.value as (typeof steps)[number])))
+const progress = computed(() => (step.value === "done" ? steps.length : stepIndex.value + 1))
+
 async function loadStatus() {
   error.value = null
   loading.value = true
@@ -30,17 +39,11 @@ async function loadStatus() {
     needsPhone.value = st.needs_phone
     needsCode.value = st.needs_code
     needsPassword.value = st.needs_password
-    if (authorized.value) {
-      step.value = "done"
-    } else if (needsPhone.value) {
-      step.value = "credentials"
-    } else if (needsCode.value) {
-      step.value = "phone"
-    } else if (needsPassword.value) {
-      step.value = "password"
-    } else {
-      step.value = "credentials"
-    }
+    if (authorized.value) step.value = "done"
+    else if (needsPhone.value) step.value = "credentials"
+    else if (needsCode.value) step.value = "phone"
+    else if (needsPassword.value) step.value = "password"
+    else step.value = "credentials"
   } catch (e) {
     error.value = e instanceof Error ? e.message : "Failed to load status"
   } finally {
@@ -88,14 +91,13 @@ async function verifyCode() {
   loading.value = true
   try {
     await api.telegramConnectCode({ code: code.value })
-    if (needsPassword.value) {
-      step.value = "password"
-    } else {
+    if (needsPassword.value) step.value = "password"
+    else {
       step.value = "done"
       authorized.value = true
     }
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Invalid code"
+  } catch {
+    error.value = "Invalid code"
   } finally {
     loading.value = false
   }
@@ -108,8 +110,8 @@ async function verifyPassword() {
     await api.telegramConnectPassword({ password: password.value })
     step.value = "done"
     authorized.value = true
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Invalid password"
+  } catch {
+    error.value = "Invalid password"
   } finally {
     loading.value = false
   }
@@ -123,105 +125,116 @@ const showApiFields = computed(() => step.value === "credentials" && !configured
 </script>
 
 <template>
-  <div class="min-h-screen bg-surface-950 p-6">
-    <div class="max-w-md mx-auto">
+  <div class="min-h-screen bg-surface-950 px-4 py-8">
+    <div class="mx-auto w-full max-w-md">
       <div class="mb-8 text-center">
-        <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-accent text-xl font-bold text-white">T</div>
-        <h1 class="text-xl font-semibold">Telegram Setup</h1>
-        <p class="mt-1 text-sm text-surface-400">Connect TelegramFeed to your Telegram account</p>
+        <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-dark text-white shadow-lg shadow-accent/30">
+          <Icon name="telegram" :size="26" />
+        </div>
+        <h1 class="text-xl font-semibold text-surface-100">Telegram Setup</h1>
+        <p class="mt-1 text-sm text-surface-400">Connect TelegramFeed to your Telegram account.</p>
       </div>
 
-      <div v-if="error" class="mb-4 rounded-lg bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm text-red-300">{{ error }}</div>
+      <!-- Step indicator -->
+      <div class="mb-6 flex items-center justify-center gap-2">
+        <template v-for="(s, i) in steps" :key="s">
+          <div
+            class="h-1.5 flex-1 rounded-full transition-colors"
+            :class="i < progress ? 'bg-accent' : 'bg-surface-700'"
+          ></div>
+          <Icon v-if="i < steps.length - 1" name="chevronLeft" :size="14" class="text-surface-600" />
+        </template>
+      </div>
 
-      <div class="rounded-card border border-surface-800 bg-surface-900 p-6">
+      <div v-if="error" role="alert" class="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+        {{ error }}
+      </div>
 
+      <Card bordered class="p-6">
         <!-- Step 1: API credentials -->
         <div v-if="step === 'credentials'">
-          <h2 class="text-sm font-semibold text-surface-300 mb-4">1. Telegram API credentials</h2>
-          <p class="text-xs text-surface-500 mb-4">Get API ID and API Hash at <a href="https://my.telegram.org/apps" class="text-accent hover:underline">my.telegram.org/apps</a></p>
+          <h2 class="text-sm font-semibold text-surface-200">1. Telegram API credentials</h2>
+          <p class="mt-1 text-xs text-surface-400">
+            Get API ID and API Hash at
+            <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer" class="text-accent hover:underline">
+              my.telegram.org/apps
+            </a>
+          </p>
 
-          <div v-if="showApiFields" class="space-y-3">
-            <div>
-              <label class="mb-1 block text-xs text-surface-400" for="api-id">API ID</label>
-              <input id="api-id" v-model="apiId" type="number" placeholder="123456" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label class="mb-1 block text-xs text-surface-400" for="api-hash">API Hash</label>
-              <input id="api-hash" v-model="apiHash" type="text" placeholder="abcdef1234567890..." class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-            </div>
+          <div v-if="showApiFields" class="mt-4 space-y-3">
+            <Input v-model="apiId" type="number" label="API ID" placeholder="123456" />
+            <Input v-model="apiHash" label="API Hash" placeholder="abcdef1234567890..." />
           </div>
 
-          <div v-if="configured && !showApiFields" class="mb-4 rounded-lg bg-green-500/10 px-3 py-2 text-sm text-green-300">
-            API credentials already configured.
+          <div v-if="configured && !showApiFields" class="mt-4">
+            <Badge variant="success">API credentials already configured.</Badge>
           </div>
 
-          <div class="mt-6 flex items-center gap-3">
-            <button v-if="showApiFields" @click="saveCredentials" :disabled="loading || !apiId || !apiHash" class="flex-1 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark disabled:opacity-50">
+          <div class="mt-6">
+            <Button
+              v-if="showApiFields"
+              class="w-full"
+              :loading="loading"
+              :disabled="!apiId || !apiHash"
+              @click="saveCredentials"
+            >
               {{ loading ? "Saving…" : "Save API credentials" }}
-            </button>
-            <button v-else @click="step = 'phone'" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark">Continue</button>
+            </Button>
+            <Button v-else class="w-full" :loading="loading" @click="step = 'phone'">Continue</Button>
           </div>
         </div>
 
         <!-- Step 2: Phone number -->
-        <div v-if="step === 'phone'" class="space-y-4">
-          <h2 class="text-sm font-semibold text-surface-300 mb-4">2. Phone number</h2>
-          <p class="text-xs text-surface-500 mb-4">Enter your phone number with country code.</p>
-          <div>
-            <label class="mb-1 block text-xs text-surface-400" for="phone">Phone number</label>
-            <input id="phone" v-model="phone" type="text" placeholder="+989123456789" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-          </div>
-          <div class="mt-6 flex justify-between">
-            <button @click="step = 'credentials'" class="rounded-lg border border-surface-700 px-4 py-2 text-sm text-surface-300 hover:bg-surface-800">Back</button>
-            <button @click="sendCode" :disabled="loading || !phone" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark disabled:opacity-50">
+        <div v-else-if="step === 'phone'" class="space-y-4">
+          <h2 class="text-sm font-semibold text-surface-200">2. Phone number</h2>
+          <p class="text-xs text-surface-400">Enter your phone number with country code.</p>
+          <Input v-model="phone" type="text" label="Phone number" placeholder="+989123456789" />
+          <div class="flex justify-between gap-3 pt-2">
+            <Button variant="outline" @click="step = 'credentials'">Back</Button>
+            <Button :loading="loading" :disabled="!phone" @click="sendCode">
               {{ loading ? "Sending…" : "Send code" }}
-            </button>
+            </Button>
           </div>
         </div>
 
         <!-- Step 3: Code -->
-        <div v-if="step === 'code'" class="space-y-4">
-          <h2 class="text-sm font-semibold text-surface-300 mb-4">3. Verification code</h2>
-          <p class="text-xs text-surface-500 mb-4">Enter the code Telegram sent to {{ phone }}.</p>
-          <div>
-            <label class="mb-1 block text-xs text-surface-400" for="code">Code</label>
-            <input id="code" v-model="code" type="text" maxlength="5" placeholder="12345" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-          </div>
-          <div class="mt-6 flex justify-between">
-            <button @click="step = 'credentials'" class="rounded-lg border border-surface-700 px-4 py-2 text-sm text-surface-300 hover:bg-surface-800">Back</button>
-            <button @click="verifyCode" :disabled="loading || !code" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark disabled:opacity-50">
+        <div v-else-if="step === 'code'" class="space-y-4">
+          <h2 class="text-sm font-semibold text-surface-200">3. Verification code</h2>
+          <p class="text-xs text-surface-400">Enter the code Telegram sent to {{ phone }}.</p>
+          <Input v-model="code" type="text" label="Code" placeholder="12345" />
+          <div class="flex justify-between gap-3 pt-2">
+            <Button variant="outline" @click="step = 'phone'">Back</Button>
+            <Button :loading="loading" :disabled="!code" @click="verifyCode">
               {{ loading ? "Verifying…" : "Verify code" }}
-            </button>
+            </Button>
           </div>
         </div>
 
         <!-- Step 4: 2FA password -->
-        <div v-if="step === 'password'" class="space-y-4">
-          <h2 class="text-sm font-semibold text-surface-300 mb-4">4. Two-step verification</h2>
-          <p class="text-xs text-surface-500 mb-4">Enter your Telegram 2FA password.</p>
-          <div>
-            <label class="mb-1 block text-xs text-surface-400" for="password">Password</label>
-            <input id="password" v-model="password" type="password" placeholder="••••••••" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
-          </div>
-          <div class="mt-6 flex justify-between">
-            <button @click="step = 'phone'" class="rounded-lg border border-surface-700 px-4 py-2 text-sm text-surface-300 hover:bg-surface-800">Back</button>
-            <button @click="verifyPassword" :disabled="loading || !password" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark disabled:opacity-50">
+        <div v-else-if="step === 'password'" class="space-y-4">
+          <h2 class="text-sm font-semibold text-surface-200">4. Two-step verification</h2>
+          <p class="text-xs text-surface-400">Enter your Telegram 2FA password.</p>
+          <Input v-model="password" type="password" label="Password" placeholder="••••••••" />
+          <div class="flex justify-between gap-3 pt-2">
+            <Button variant="outline" @click="step = 'phone'">Back</Button>
+            <Button :loading="loading" :disabled="!password" @click="verifyPassword">
               {{ loading ? "Verifying…" : "Verify password" }}
-            </button>
+            </Button>
           </div>
         </div>
 
         <!-- Done -->
-        <div v-if="step === 'done'" class="text-center py-8">
-          <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-full bg-green-500 text-white text-xl font-bold">✓</div>
-          <h2 class="text-sm font-semibold text-surface-300">Connected!</h2>
+        <div v-else class="py-6 text-center">
+          <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-full bg-green-500 text-xl font-bold text-white">
+            <Icon name="check" :size="24" />
+          </div>
+          <h2 class="text-sm font-semibold text-surface-200">Connected!</h2>
           <p class="mt-1 text-xs text-surface-400">TelegramFeed is now connected to your Telegram account.</p>
-          <button @click="finish" class="mt-6 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark">Continue to Channels</button>
+          <Button class="mt-6 w-full" @click="finish">Continue to Channels</Button>
         </div>
+      </Card>
 
-      </div>
-
-      <p class="mt-6 text-xs text-center text-surface-500">
+      <p class="mt-6 text-center text-xs text-surface-500">
         API credentials are saved to .env (mode 600). They are never shown in logs or API responses.
       </p>
     </div>
