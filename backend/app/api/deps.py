@@ -6,6 +6,7 @@ from fastapi import Cookie, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.user import User
 from app.services.auth_service import AuthService
@@ -13,7 +14,7 @@ from app.services.auth_service import AuthService
 
 async def get_current_user(
     session: AsyncSession = Depends(get_db),
-    session_token: Optional[str] = Cookie(default=None, alias="session_id"),
+    session_token: Optional[str] = Cookie(default=None, alias=get_settings().session_cookie_name),
 ) -> User:
     """Resolve the current authenticated user from the session cookie."""
     if not session_token:

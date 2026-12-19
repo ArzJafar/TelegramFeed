@@ -6,24 +6,13 @@ timestamps, and the t.me link. Identity is (channel_id, message_id).
 """
 
 import html
+import re
 from datetime import timezone
 from typing import Optional
 
 from telethon.tl.types import Message
 
-
-def _resolve_channel_id(message: Message) -> int:
-    peer = message.peer_id
-    if peer is None:
-        return 0
-    # Telethon peer channel_id for channels/supergroups
-    channel_id = getattr(peer, "channel_id", None)
-    if channel_id is None:
-        return 0
-    # Telethon stores channel IDs as positive; normalize to -100... absolute form
-    if channel_id > 0:
-        return int(f"-100{channel_id}")
-    return channel_id
+from app.telegram.normalizer import normalize_text
 
 
 def _render_html(message: Message) -> str:
@@ -40,6 +29,18 @@ def _render_html(message: Message) -> str:
         pass
     # Fallback: escape plain text
     return html.escape(text).replace("\n", "<br>")
+
+
+def _plain_text(message: Message) -> str:
+    """Return the message's plain text (no HTML/entities) for normalization."""
+    raw = getattr(message, "message", None) or ""
+    if raw:
+        return raw
+    # Fallback: strip tags from the rendered HTML content.
+    html_content = _render_html(message)
+    text = re.sub(r"<[^>]+>", " ", html_content)
+    text = html.unescape(text)
+    return text
 
 
 def _extract_media(message: Message) -> Optional[dict]:
@@ -89,8 +90,14 @@ def _extract_media(message: Message) -> Optional[dict]:
     return info
 
 
-def normalize_message(message: Message, channel_id: int) -> dict:
-    """Normalize a Telethon Message into a storage dict."""
+def normalize_message(
+    message: Message, channel_id: int, telegram_id: Optional[int] = None, username: Optional[str] = None
+) -> dict:
+    """Normalize a Telethon Message into a storage dict.
+
+    `channel_id` is the stable surrogate channel id (post FK). `telegram_id`/`username`
+    are used to build the public t.me link and are never written to posts.channel_id.
+    """
     sent_at = message.date
     if sent_at is not None and sent_at.tzinfo is None:
         sent_at = sent_at.replace(tzinfo=timezone.utc)
@@ -102,9 +109,17 @@ def normalize_message(message: Message, channel_id: int) -> dict:
     if message.grouped_id is not None:
         grouped_id = str(message.grouped_id)
 
-    # t.me link: use username if available else -100 id
-    channel_text = str(channel_id).replace("-100", "")
-    tg_link = f"https://t.me/c/{channel_text}/{message.id}"
+    # Plain-text normalized form used for search (content may be HTML).
+    content_norm = normalize_text(_plain_text(message))
+
+    # t.me link: prefer username, else the Telegram channel id (-100... form).
+    if username:
+        tg_link = f"https://t.me/{username}/{message.id}"
+    elif telegram_id is not None:
+        channel_text = str(telegram_id).replace("-100", "")
+        tg_link = f"https://t.me/c/{channel_text}/{message.id}"
+    else:
+        tg_link = None
 
     return {
         "channel_id": channel_id,
@@ -112,6 +127,7 @@ def normalize_message(message: Message, channel_id: int) -> dict:
         "grouped_id": grouped_id,
         "sent_at": sent_at,
         "content": content,
+        "content_norm": content_norm,
         "media_type": media_info.get("media_type") if media_info else None,
         "mime_type": media_info.get("mime_type") if media_info else None,
         "original_name": media_info.get("original_name") if media_info else None,

@@ -40,13 +40,15 @@ async def test_upsert_dedup_semantics():
         await conn.run_sync(Base.metadata.create_all, tables=_sqlite_tables())
     Session = async_sessionmaker(engine, expire_on_commit=False)
     async with Session() as session:
-        session.add(Channel(id=-1001, title="Test", username="test"))
-        await session.commit()
-        session.add(Post(channel_id=-1001, message_id=1, sent_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc), content="hi"))
+        channel = Channel(telegram_id=-1001, title="Test", username="test")
+        session.add(channel)
+        await session.flush()
+        now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        session.add(Post(channel_id=channel.id, message_id=1, sent_at=now, content="hi"))
         await session.commit()
         # Second insert of same identity should fail (PK violation)
         from sqlalchemy.exc import IntegrityError
-        session.add(Post(channel_id=-1001, message_id=1, sent_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc), content="dup"))
+        session.add(Post(channel_id=channel.id, message_id=1, sent_at=now, content="dup"))
         with pytest.raises(IntegrityError):
             await session.flush()
         await session.rollback()

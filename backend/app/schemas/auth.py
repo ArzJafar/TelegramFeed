@@ -9,7 +9,7 @@ from app.schemas.base import BaseSchema
 
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=1)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class LoginResponse(BaseModel):
@@ -19,7 +19,7 @@ class LoginResponse(BaseModel):
 class SetupRequest(BaseModel):
     username: str = Field(min_length=1, max_length=255)
     email: Optional[EmailStr] = None
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class SetupResponse(BaseModel):
@@ -36,7 +36,7 @@ class UserOut(BaseSchema):
 
 class UserUpdate(BaseModel):
     email: Optional[EmailStr] = None
-    password: Optional[str] = Field(default=None, min_length=8)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 # forward reference resolution

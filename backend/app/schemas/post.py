@@ -6,7 +6,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from app.schemas.base import BaseSchema
-from app.schemas.media import MediaOut
+from app.schemas.media import MediaDTO
 
 
 class ChannelBrief(BaseModel):
@@ -24,7 +24,7 @@ class PostOut(BaseSchema):
     content: str
     content_preview: str
     media_type: Optional[str] = None
-    media: Optional[MediaOut] = None
+    media: Optional[MediaDTO] = None
     views: int
     forwards: int
     replies: int

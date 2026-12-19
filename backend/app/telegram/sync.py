@@ -7,7 +7,7 @@ duplicate prevention, edited-message updates, grouped media, and FloodWait.
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -49,9 +49,16 @@ class SyncService:
 
         limit = limit or channel.sync_history_limit or settings.sync_history_limit
 
-        # Resolve entity
+        # Resolve entity via telegram_id/username (never the surrogate id).
+        telegram_identity = channel.username or channel.telegram_id
+        if telegram_identity is None:
+            logger.error("Channel not resolvable: no telegram_id/username (channel_id=%s)", channel.id)
+            await self.channel_service.set_sync_state(
+                channel.id, last_sync_status="error", last_sync_error="unresolved channel"
+            )
+            return {"channel_id": channel.id, "fetched": 0, "inserted": 0, "updated": 0, "status": "error"}
         try:
-            entity = await client.get_entity(channel.username or channel.id)
+            entity = await client.get_entity(telegram_identity)
         except ValueError as exc:
             logger.error("Channel not resolvable: %s (channel_id=%s)", exc, channel.id)
             await self.channel_service.set_sync_state(
@@ -63,6 +70,10 @@ class SyncService:
         channel.title = getattr(entity, "title", channel.title) or channel.title
         channel.username = getattr(entity, "username", channel.username)
         channel.url = f"https://t.me/{channel.username}" if channel.username else channel.url
+        channel.telegram_id = getattr(entity, "id", None)
+        if channel.telegram_id is not None and channel.telegram_id > 0:
+            channel.telegram_id = int(f"-100{channel.telegram_id}")
+        channel.resolved_at = datetime.now(timezone.utc)
         await self.session.commit()
 
         min_id = channel.synced_message_id or 0
@@ -79,7 +90,12 @@ class SyncService:
                 wait_time=2,
             ):
                 fetched += 1
-                data = normalize_message(message, channel.id)
+                data = normalize_message(
+                    message,
+                    channel.id,
+                    telegram_id=channel.telegram_id,
+                    username=channel.username,
+                )
                 last_message_id = max(last_message_id, data["message_id"])
 
                 existing = await self.session.get(
@@ -100,7 +116,12 @@ class SyncService:
                     # link media and download it
                     if data["media_type"] and data["file_id"]:
                         await self._upsert_media_reference(post, data, channel.id)
-                        await self._ensure_media_file(post, data, channel.id)
+                        await self._ensure_media_file(
+                            post,
+                            data,
+                            channel.id,
+                            telegram_identity=channel.username or channel.telegram_id,
+                        )
                     inserted += 1
                 else:
                     # Update edited messages only if changed
@@ -121,14 +142,11 @@ class SyncService:
 
         except errors.FloodWaitError as exc:
             wait = exc.seconds
-            logger.warning("FloodWait: waiting %ds for channel %s", wait, channel.id)
-            await self.channel_service.set_sync_state(
-                channel.id,
-                last_sync_status="rate_limited",
-                last_sync_error=f"FloodWait: wait {wait}s",
+            flood_until = datetime.now(timezone.utc) + timedelta(seconds=min(wait, 86400))
+            logger.warning("FloodWait: channel %s deferred until %s", channel.id, flood_until)
+            await self._mark_rate_limited(
+                channel.id, flood_until, f"FloodWait: wait {wait}s"
             )
-            # sleep outside lock? keep simple: sleep then mark
-            await asyncio.sleep(min(wait, 60))
             return {
                 "channel_id": channel.id,
                 "fetched": fetched,
@@ -136,6 +154,7 @@ class SyncService:
                 "updated": updated,
                 "last_message_id": last_message_id,
                 "status": "rate_limited",
+                "flood_wait_until": flood_until,
             }
         except Exception as exc:
             logger.exception("Sync failed for channel %s: %s", channel.id, exc)
@@ -188,7 +207,9 @@ class SyncService:
             await self.session.flush()
         post.media_file_id = media.id
 
-    async def _ensure_media_file(self, post: Post, data: dict, channel_id: int) -> None:
+    async def _ensure_media_file(
+        self, post: Post, data: dict, channel_id: int, telegram_identity: Optional[str] = None
+    ) -> None:
         """Download media to disk (if enabled) and record metadata.
 
         Respects media_enabled and the size limit. Does not download huge files.
@@ -213,9 +234,12 @@ class SyncService:
         # Skip download if already stored
         if media.storage_path:
             return
+        if telegram_identity is None:
+            logger.warning("Cannot download media: no telegram identity (channel_id=%s)", channel_id)
+            return
         try:
             client = await telegram_client.get_client()
-            entity = await client.get_entity(channel_id)
+            entity = await client.get_entity(telegram_identity)
             message = await client.get_messages(entity, ids=data["message_id"])
             if not message:
                 return
@@ -260,6 +284,30 @@ class SyncService:
             state.messages_fetched += fetched
             state.messages_inserted += inserted
             state.messages_updated += updated
+        await self.session.commit()
+
+    async def _mark_rate_limited(self, channel_id: int, flood_until: datetime, error: str) -> None:
+        result = await self.session.execute(
+            select(SynchronizationState).where(SynchronizationState.channel_id == channel_id)
+        )
+        state = result.scalar_one_or_none()
+        now = datetime.now(timezone.utc)
+        if state is None:
+            state = SynchronizationState(
+                channel_id=channel_id,
+                last_attempt_at=now,
+                last_sync_status="rate_limited",
+                last_error=error,
+                flood_wait_until=flood_until,
+                error_count=1,
+            )
+            self.session.add(state)
+        else:
+            state.last_attempt_at = now
+            state.last_sync_status = "rate_limited"
+            state.last_error = error
+            state.flood_wait_until = flood_until
+            state.error_count = (state.error_count or 0) + 1
         await self.session.commit()
 
     async def reconcile_all(self, limit_per_channel: int = 200) -> dict:

@@ -7,7 +7,9 @@ from sqlalchemy import desc, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.bookmark import Bookmark
+from app.models.category import Category
 from app.models.channel import Channel
+from app.models.media import Media
 from app.models.post import Post
 from app.models.reading_state import ReadingState
 from app.telegram.normalizer import normalize_query
@@ -86,6 +88,20 @@ class SearchService:
         )
         channels = {c.id: c for c in channels_result.scalars().all()}
 
+        category_ids = {ch.category_id for ch in channels.values() if ch and ch.category_id}
+        categories_result = await self.session.execute(
+            select(Category).where(Category.id.in_(category_ids))
+        )
+        category_names = {c.id: c.name for c in categories_result.scalars().all()}
+
+        media_file_ids = {p.media_file_id for p in posts if p.media_file_id}
+        media_map = {}
+        if media_file_ids:
+            media_result = await self.session.execute(
+                select(Media).where(Media.id.in_(media_file_ids))
+            )
+            media_map = {m.id: m for m in media_result.scalars().all()}
+
         read_result = await self.session.execute(
             select(ReadingState.channel_id, ReadingState.message_id, ReadingState.is_read).where(
                 ReadingState.user_id == self.user_id,
@@ -102,6 +118,18 @@ class SearchService:
         items = []
         for p in posts:
             ch = channels.get(p.channel_id)
+            media = media_map.get(p.media_file_id) if p.media_file_id else None
+            media_dto = None
+            if media is not None:
+                media_dto = {
+                    "file_id": media.file_id,
+                    "original_name": media.original_name,
+                    "mime_type": media.mime_type,
+                    "size_bytes": media.size_bytes or 0,
+                    "width": media.width,
+                    "height": media.height,
+                    "duration_sec": media.duration_sec,
+                }
             items.append(
                 {
                     "channel_id": p.channel_id,
@@ -111,7 +139,7 @@ class SearchService:
                     "content": p.content,
                     "content_preview": p.content[:200],
                     "media_type": p.media_type,
-                    "media": None,
+                    "media": media_dto,
                     "views": p.views,
                     "forwards": p.forwards,
                     "replies": p.replies,
@@ -122,7 +150,7 @@ class SearchService:
                         "id": ch.id if ch else p.channel_id,
                         "title": ch.title if ch else "",
                         "username": ch.username if ch else None,
-                        "category_name": None,
+                        "category_name": category_names.get(ch.category_id) if ch else None,
                     },
                 }
             )

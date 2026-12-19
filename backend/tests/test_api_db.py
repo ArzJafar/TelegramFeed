@@ -79,11 +79,13 @@ async def test_full_flow(client):
 
     # 6. Seed channel + post directly via the same DB
     async with Session() as session:
-        session.add(Channel(id=-1001, title="Tech Channel", username="tech", category_id=cat_id))
+        channel = Channel(telegram_id=-1001, title="Tech Channel", username="tech", category_id=cat_id)
+        session.add(channel)
         await session.flush()
+        channel_id = channel.id
         text = "سلام دنیا این یک تست است"
         session.add(Post(
-            channel_id=-1001,
+            channel_id=channel_id,
             message_id=1,
             sent_at=datetime.now(timezone.utc),
             content=text,
@@ -106,7 +108,7 @@ async def test_full_flow(client):
     assert r.json()["total"] == 1
 
     # 9. Mark read
-    r = await client.patch("/api/v1/posts/read", json={"posts": [{"channel_id": -1001, "message_id": 1}], "is_read": True})
+    r = await client.patch("/api/v1/posts/read", json={"posts": [    {"channel_id": channel_id, "message_id": 1}], "is_read": True})
     assert r.status_code == 200
     assert r.json()["updated"] == 1
 
@@ -115,13 +117,13 @@ async def test_full_flow(client):
     assert r.json()["total"] == 0
 
     # 11. Bookmark
-    r = await client.post("/api/v1/posts/bookmark", json={"channel_id": -1001, "message_id": 1})
+    r = await client.post("/api/v1/posts/bookmark", json=    {"channel_id": channel_id, "message_id": 1})
     assert r.status_code == 201
     r = await client.get("/api/v1/feed", params={"bookmarked": "true"})
     assert r.json()["total"] == 1
 
     # 12. Unbookmark
-    r = await client.request("DELETE", "/api/v1/posts/bookmark", json={"channel_id": -1001, "message_id": 1})
+    r = await client.request("DELETE", "/api/v1/posts/bookmark", json=    {"channel_id": channel_id, "message_id": 1})
     assert r.status_code == 200
     r = await client.get("/api/v1/feed", params={"bookmarked": "true"})
     assert r.json()["total"] == 0

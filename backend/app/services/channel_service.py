@@ -29,7 +29,7 @@ class ChannelService:
 
     async def create_channel(
         self,
-        telegram_id: int,
+        telegram_id: Optional[int],
         title: str,
         username: Optional[str],
         url: Optional[str],
@@ -39,7 +39,7 @@ class ChannelService:
         sync_history_limit: int,
     ) -> Channel:
         channel = Channel(
-            id=telegram_id,
+            telegram_id=telegram_id,
             title=title,
             username=username,
             url=url,

@@ -25,7 +25,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 def _set_session_cookie(response: Response, token: str) -> None:
     s = get_settings()
     response.set_cookie(
-        key="session_id",
+        key=s.session_cookie_name,
         value=token,
         httponly=True,
         secure=s.environment == "production",
@@ -77,13 +77,14 @@ async def logout(
     response: Response,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    session_token: str | None = Cookie(default=None, alias="session_id"),
+    session_token: str | None = Cookie(default=None, alias=get_settings().session_cookie_name),
 ):
     """Destroy the current session."""
+    s = get_settings()
     auth_service = AuthService(session)
     if session_token:
         await auth_service.destroy_session(session_token)
-    response.delete_cookie(key="session_id", path="/")
+    response.delete_cookie(key=s.session_cookie_name, path="/")
     return {"detail": "logged out"}
 
 

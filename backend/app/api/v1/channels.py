@@ -12,7 +12,6 @@ from app.models.sync_state import SynchronizationState
 from app.schemas.channel import ChannelCreate, ChannelOut, ChannelUpdate, SyncResult
 from app.services.channel_service import ChannelService
 from app.services.sync_service import SyncService
-from app.telegram.client import telegram_client
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
@@ -33,43 +32,38 @@ async def create_channel(
     session: AsyncSession = Depends(get_db),
     current_user = Depends(require_admin),
 ):
-    service = ChannelService(session)
-    telegram_id = None
-    title = payload.username
-    url = None
-    username = None
-    if telegram_client.is_configured:
-        try:
-            client = await telegram_client.get_client()
-            entity = await client.get_entity(payload.username)
-            entity_id = getattr(entity, "id", None)
-            if entity_id is not None and entity_id > 0:
-                telegram_id = int(f"-100{entity_id}")
-            title = getattr(entity, "title", payload.username)
-            username = getattr(entity, "username", None)
-            url = f"https://t.me/{username}" if username else None
-        except Exception:
-            pass
-    else:
-        raw = payload.username.strip()
-        if raw.startswith("http"):
-            raw = raw.split("/")[-1]
-        username = raw.lstrip("@")
-        url = f"https://t.me/{username}"
+    """Create a pending channel and enqueue a sync job.
 
-    if username and await service.get_by_username(username):
+    The API never opens the Telegram session. The worker resolves the entity
+    (telegram_id/title) and performs the actual sync. Returns 201 with pending
+    state; the client polls /{id}/sync-status until resolved.
+    """
+    service = ChannelService(session)
+
+    raw = payload.username.strip()
+    if raw.startswith("http"):
+        raw = raw.split("/")[-1]
+    username = raw.lstrip("@").rstrip("/")
+    if not username:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid channel username")
+
+    if await service.get_by_username(username):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Channel already exists")
 
+    # Pending channel: surrogate id assigned on insert, telegram_id resolved by the worker.
     channel = await service.create_channel(
-        telegram_id=telegram_id or 0,
-        title=title,
+        telegram_id=None,
+        title=username,
         username=username,
-        url=url,
+        url=f"https://t.me/{username}",
         category_id=payload.category_id,
         description=payload.description,
         sync_auto=payload.sync_auto,
         sync_history_limit=payload.sync_history_limit,
     )
+    # Enqueue a sync job; the worker resolves metadata and syncs.
+    sync_service = SyncService(session)
+    await sync_service.request_sync(channel.id, mode="manual")
     return ChannelOut.model_validate(channel)
 
 
