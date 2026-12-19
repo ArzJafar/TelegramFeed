@@ -11,7 +11,9 @@ const feed = useFeedStore()
 const toast = useToastStore()
 
 const navOpen = ref(true)
-const lang = ref<"en" | "fa">("en")
+const stored = typeof localStorage !== "undefined" ? localStorage.getItem("tf-lang") : null
+const lang = ref<"en" | "fa">((stored === "en" || stored === "fa") ? stored : "en")
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const isRtl = computed(() => lang.value === "fa")
 const dir = computed(() => (isRtl.value ? "rtl" : "ltr"))
@@ -31,15 +33,22 @@ function setLang(next: "en" | "fa") {
     document.documentElement.lang = next === "fa" ? "fa" : "en"
     document.documentElement.dir = next === "fa" ? "rtl" : "ltr"
   }
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem("tf-lang", next)
+  }
 }
 
 function go(name: string) {
   router.push({ name })
 }
 
+function applySearchDebounced() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => feed.applySearch(), 300)
+}
+
 onMounted(() => {
-  document.documentElement.lang = "en"
-  document.documentElement.dir = "ltr"
+  setLang(lang.value)
 })
 </script>
 
@@ -48,7 +57,7 @@ onMounted(() => {
     <!-- Sidebar -->
     <aside
       :class="navOpen ? 'w-64' : 'w-16'"
-      class="flex flex-col border-r border-surface-800 bg-surface-900 transition-all duration-200"
+      class="flex flex-col border-e border-surface-800 bg-surface-900 transition-all duration-200"
       :dir="dir"
     >
       <div class="flex items-center gap-2 px-4 py-4">
@@ -64,7 +73,7 @@ onMounted(() => {
           v-for="item in navItems"
           :key="item.name"
           @click="go(item.name)"
-          class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-800"
+          class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-800 text-start"
           :aria-label="(isRtl ? item.labelFa : item.label)"
         >
           <span class="text-base" aria-hidden="true">{{ item.icon }}</span>
@@ -77,7 +86,7 @@ onMounted(() => {
           @click="navOpen = !navOpen"
           class="w-full rounded-lg px-3 py-2 text-left text-sm text-surface-300 hover:bg-surface-800"
         >
-          {{ navOpen ? "«" : "»" }}
+          {{ navOpen ? (isRtl ? "»" : "«") : (isRtl ? "«" : "»") }}
         </button>
       </div>
     </aside>
@@ -89,6 +98,7 @@ onMounted(() => {
         <div class="flex items-center gap-3">
           <input
             v-model="feed.search"
+            @input="applySearchDebounced"
             @keyup.enter="feed.applySearch"
             type="search"
             placeholder="Search messages…"
@@ -112,7 +122,7 @@ onMounted(() => {
           </button>
           <div v-if="auth.user" class="text-sm">
             <span class="text-surface-300">{{ auth.user.username }}</span>
-            <span class="ml-2 rounded bg-surface-800 px-2 py-0.5 text-xs text-surface-300">{{ auth.user.role }}</span>
+            <span class="ms-2 rounded bg-surface-800 px-2 py-0.5 text-xs text-surface-300">{{ auth.user.role }}</span>
           </div>
           <button
             @click="auth.logout()"
@@ -130,7 +140,7 @@ onMounted(() => {
     </div>
 
     <!-- Toast notifications -->
-    <div class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" dir="ltr">
+    <div class="pointer-events-none fixed bottom-4 end-4 z-50 flex flex-col gap-2" dir="ltr">
       <div
         v-for="t in toast.toasts"
         :key="t.id"

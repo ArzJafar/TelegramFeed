@@ -41,6 +41,24 @@ function clearFilters() {
   feed.fetchFeed()
 }
 
+function setUnread() {
+  feed.channel_id = undefined
+  feed.category_id = undefined
+  feed.bookmarked = undefined
+  feed.is_read = false
+  feed.page = 1
+  feed.fetchFeed()
+}
+
+function setBookmarks() {
+  feed.channel_id = undefined
+  feed.category_id = undefined
+  feed.is_read = undefined
+  feed.bookmarked = true
+  feed.page = 1
+  feed.fetchFeed()
+}
+
 onMounted(() => {
   loadMeta()
   feed.fetchFeed()
@@ -53,19 +71,19 @@ onMounted(() => {
     <aside class="w-60 shrink-0 overflow-y-auto border-r border-surface-800 bg-surface-900 p-4">
       <div class="space-y-1">
         <button
-          @click="feed.setReadState(undefined); feed.setChannel(undefined); feed.setCategory(undefined); feed.page=1; feed.fetchFeed()"
+          @click="clearFilters"
           class="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-800"
         >
           All Feeds
         </button>
         <button
-          @click="feed.setReadState(false); feed.page=1; feed.fetchFeed()"
+          @click="setUnread"
           class="block w-full rounded-lg px-3 py-2 text-left text-sm text-accent-dark hover:bg-surface-800"
         >
           Unread
         </button>
         <button
-          @click="feed.setReadState(undefined); feed.bookmarked = true; feed.page=1; feed.fetchFeed()"
+          @click="setBookmarks"
           class="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-800"
         >
           Bookmarks

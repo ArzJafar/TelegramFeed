@@ -36,18 +36,13 @@ export interface Channel {
 }
 
 export interface Media {
-  id: number
   file_id: string
   original_name: string | null
   mime_type: string | null
   size_bytes: number
-  storage_path: string
-  sha256: string | null
   width: number | null
   height: number | null
   duration_sec: number | null
-  thumbnail_path: string | null
-  created_at: string
 }
 
 export interface Post {
