@@ -23,18 +23,45 @@ See `docs/DEVELOPMENT_ROADMAP.md` for milestone status. Environment note: Postgr
 - Iframe embedding for enterprise portals (CSP `frame-ancestors`, trusted origins, base path).
 - Docker Compose deployment: API + worker + PostgreSQL.
 
-## Planned Installation
+## Quick Installation
+
+The installer generates a mode-`600` `.env` automatically, so you can start without editing any
+secret file:
 
 ```bash
 git clone git@github.com:ArzJafar/TelegramFeed.git
 cd TelegramFeed
+chmod +x setup.sh telegramfeed
+./setup.sh
+```
+
+`setup.sh` will:
+1. Check prerequisites (Docker/Podman, ports).
+2. Generate `.env` (secrets included) — never commit it.
+3. Start PostgreSQL, API and worker, and wait for `/api/v1/health/ready`.
+
+Then complete Telegram authentication and create the admin account:
+
+```bash
+./telegramfeed telegram setup   # API ID / API Hash from https://my.telegram.org/apps
+./telegramfeed admin create     # administrator username + password
+./telegramfeed start
+```
+
+Open `http://localhost:8000` (port is `API_PORT` in `.env`, default `8000`).
+
+The API binds only to `127.0.0.1`/compose port `8000`; PostgreSQL is **not** exposed to the host.
+
+## Planned Installation (legacy)
+
+```bash
 cp .env.example .env   # fill in API_ID, API_HASH, SECRET_KEY, ...
 docker compose up -d --build
 ```
 
 Then complete Telegram authentication (API ID/Hash from my.telegram.org, phone code, optional 2FA), create the administrator account, and add channels.
 
-Full setup instructions are in `docs/DEPLOYMENT.md`. **Do not run these commands expecting a working app until Phase B implementation is complete.**
+Full setup instructions are in `docs/DEPLOYMENT.md`.
 
 ## Documentation
 
