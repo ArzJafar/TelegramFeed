@@ -96,7 +96,7 @@ def test_backup_restore_roundtrip_and_corrupt_rejection() -> None:
         # 4. Restore into a fresh database.
         _psql(admin, f"DROP DATABASE IF EXISTS {restore_db};", check=False)
         _psql(admin, f"CREATE DATABASE {restore_db};")
-        _run(["pg_restore", "-d", _sync(DSN, restore_db), str(dump)])
+        _run(["pg_restore", "--no-owner", "-d", _sync(DSN, restore_db), str(dump)])
 
         # 5. Verify data + migrated schema in the restored database.
         restored_dsn = _sync(DSN, restore_db)
