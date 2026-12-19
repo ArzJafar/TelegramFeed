@@ -10,6 +10,10 @@ from app.services.setting_service import SettingService
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
+# Secret keys are never returned by the list endpoint (handled via the dedicated
+# Telegram setup endpoint instead).
+_SECRET_KEYS = {"api_id", "api_hash"}
+
 # Whitelist of configurable keys (example; MVP)
 ALLOWED_KEYS = {
     "app_name",
@@ -30,7 +34,7 @@ async def list_settings(
 ):
     service = SettingService(session)
     settings = await service.list_settings()
-    return [SettingOut.model_validate(s) for s in settings]
+    return [SettingOut.model_validate(s) for s in settings if s.key not in _SECRET_KEYS]
 
 
 @router.patch("/{key}", response_model=SettingOut, tags=["settings"])

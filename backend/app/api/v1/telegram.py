@@ -11,10 +11,13 @@ Never returns API_HASH, session strings, or codes.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
+from app.core.db import get_db
 from app.models.user import User
 from app.schemas.base import BaseSchema
+from app.services.setting_service import SettingService
 from app.services.telegram_service import TelegramAuthError, TelegramAuthService
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
@@ -50,16 +53,17 @@ class TelegramResponse(BaseSchema):
     detail: str | None = None
 
 
-def _auth_service(user: User) -> TelegramAuthService:
-    return TelegramAuthService(user_id=user.id)
+def _auth_service(user_id: int, session: AsyncSession) -> TelegramAuthService:
+    return TelegramAuthService(user_id, session)
 
 
 @router.get("/status", response_model=TelegramStatusOut, tags=["telegram"])
 async def telegram_status(
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    svc = _auth_service(current_user)
-    configured = svc.is_configured()
+    svc = _auth_service(current_user.id, session)
+    configured = await svc.is_configured()
     state = svc._state()
     authorized = bool(state.get("authorized"))
     needs_phone = configured and not authorized and not state.get("phone")
@@ -85,41 +89,15 @@ async def telegram_status(
 async def telegram_setup(
     payload: TelegramSetupIn,
     current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
 ):
-    """Save Telegram API ID and API Hash to .env (requires restart to take effect in containers)."""
-    from pathlib import Path
-
-    env_path = Path(".env")
-    if not env_path.exists():
-        env_path = Path("backend/.env")
-    if not env_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=".env not found"
-        )
-
-    lines = env_path.read_text(encoding="utf-8").splitlines()
-    out = []
-    seen = set()
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("API_ID="):
-            out.append(f"API_ID={payload.api_id}")
-            seen.add("API_ID")
-        elif stripped.startswith("API_HASH="):
-            out.append(f"API_HASH={payload.api_hash}")
-            seen.add("API_HASH")
-        else:
-            out.append(line)
-    if "API_ID" not in seen:
-        out.append(f"API_ID={payload.api_id}")
-    if "API_HASH" not in seen:
-        out.append(f"API_HASH={payload.api_hash}")
-    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
-    env_path.chmod(0o600)
+    """Save Telegram API ID and API Hash to application settings (requires restart to take effect in containers)."""
+    service = SettingService(session)
+    await service.set_telegram_credentials(payload.api_id, payload.api_hash)
 
     return TelegramResponse(
         ok=True,
-        detail="API credentials saved. Restart containers to apply (./telegramfeed restart).",
+        detail="Telegram API credentials saved. Restart containers to apply (./telegramfeed restart).",
     )
 
 
@@ -127,10 +105,11 @@ async def telegram_setup(
 async def telegram_connect_start(
     payload: TelegramConnectStartIn,
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """Send a login code to the user's phone number."""
-    svc = _auth_service(current_user)
-    if not svc.is_configured():
+    svc = _auth_service(current_user.id, session)
+    if not await svc.is_configured():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Telegram API_ID/API_HASH not configured",
@@ -146,9 +125,10 @@ async def telegram_connect_start(
 async def telegram_connect_code(
     payload: TelegramConnectCodeIn,
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """Verify the login code. May require 2FA password next."""
-    svc = _auth_service(current_user)
+    svc = _auth_service(current_user.id, session)
     try:
         await svc.sign_in_with_code(payload.code)
         if svc._state().get("needs_password"):
@@ -162,9 +142,10 @@ async def telegram_connect_code(
 async def telegram_connect_password(
     payload: TelegramConnectPasswordIn,
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """Verify the 2FA password to complete sign-in."""
-    svc = _auth_service(current_user)
+    svc = _auth_service(current_user.id, session)
     try:
         await svc.sign_in_with_password(payload.password)
         return TelegramResponse(ok=True, detail="Telegram connected successfully (2FA verified).")
@@ -175,9 +156,10 @@ async def telegram_connect_password(
 @router.post("/disconnect", response_model=TelegramResponse, tags=["telegram"])
 async def telegram_disconnect(
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """Clear the in-memory auth state (does not delete the session file)."""
-    svc = _auth_service(current_user)
+    svc = _auth_service(current_user.id, session)
     await svc.disconnect()
     svc._state().clear()
     return TelegramResponse(ok=True, detail="Disconnected.")

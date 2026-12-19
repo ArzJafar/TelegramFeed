@@ -16,7 +16,8 @@ PG_DSN = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not PG_DSN, reason="set TEST_DATABASE_URL to run worker lifecycle")
 
 # Point the app (and thus the worker's SessionLocal) at the test PostgreSQL before importing app.
-os.environ["DATABASE_URL"] = PG_DSN
+if PG_DSN:
+    os.environ["DATABASE_URL"] = PG_DSN
 
 from app.main import app  # noqa: E402
 from app.models.channel import Channel  # noqa: E402

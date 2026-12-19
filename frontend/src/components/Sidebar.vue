@@ -113,7 +113,7 @@ async function logout() {
           <div class="truncate text-sm font-medium text-surface-100">{{ auth.user?.username ?? "—" }}</div>
           <div class="flex items-center gap-1.5 text-[11px] text-surface-400">
             <span class="rounded bg-surface-800 px-1.5 py-0.5 uppercase tracking-wide">{{ auth.user?.role }}</span>
-            <span>{{ t("Premium", "پروکسیمال") }}</span>
+            <span>{{ t("Premium", "پریمیوم") }}</span>
           </div>
         </div>
         <button

@@ -178,7 +178,6 @@ Search uses PostgreSQL FTS + trigram over normalized content; query is passed th
 | # | Method | URL | Purpose | Auth |
 |---|--------|-----|---------|------|
 | M1 | GET | `/media/{file_id}` | Serve stored media file | Session |
-| M2 | GET | `/media/{file_id}/thumbnail` | Serve thumbnail | Session |
 
 Media delivered with validated `Content-Type`; `Content-Disposition: inline` for images/video, `attachment` for documents/audio. Path traversal blocked (file_id maps to stored relative path only).
 

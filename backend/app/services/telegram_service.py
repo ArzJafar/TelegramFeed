@@ -11,7 +11,9 @@ user id. This is MVP-grade: production should use a secure store.
 """
 
 import logging
+from typing import Optional
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from telethon import TelegramClient
 from telethon.errors import (
     FloodWaitError,
@@ -22,6 +24,7 @@ from telethon.errors import (
 )
 
 from app.core.config import get_settings
+from app.services.setting_service import SettingService
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -38,14 +41,25 @@ class TelegramAuthError(Exception):
 
 
 class TelegramAuthService:
-    def __init__(self, user_id: int):
+    def __init__(self, user_id: int, session: AsyncSession | None = None):
         self.user_id = user_id
+        self.session = session
+
+    async def _resolve_credentials(self) -> tuple[Optional[int], Optional[str]]:
+        """Return (api_id, api_hash) from DB settings, falling back to environment."""
+        if self.session is not None:
+            service = SettingService(self.session)
+            api_id, api_hash = await service.get_telegram_credentials()
+            if api_id is not None or api_hash:
+                return api_id, api_hash
+        return settings.api_id, settings.api_hash
+
+    async def is_configured(self) -> bool:
+        api_id, api_hash = await self._resolve_credentials()
+        return bool(api_id and api_hash)
 
     def _state(self) -> dict:
         return _auth_state.setdefault(self.user_id, {})
-
-    def is_configured(self) -> bool:
-        return bool(settings.api_id and settings.api_hash)
 
     def is_authorized(self) -> bool:
         state = self._state()
@@ -59,14 +73,20 @@ class TelegramAuthService:
 
     async def send_code(self, phone: str) -> None:
         """Request a login code from Telegram for the given phone number."""
-        if not self.is_configured():
+        if not await self.is_configured():
             raise TelegramAuthError(
                 "Telegram API_ID/API_HASH are not configured.", code="not_configured"
             )
         sess_path = self._session_file()
-        client = TelegramClient(str(sess_path), settings.api_id, settings.api_hash)
+        api_id, api_hash = await self._resolve_credentials()
+        client = TelegramClient(str(sess_path), api_id, api_hash)
         await client.connect()
         try:
+            # If the session is already authorized, log out first so a fresh
+            # auth flow can start (Telegram rejects send_code on an authorized
+            # session with AuthRestartError).
+            if await client.is_user_authorized():
+                await client.log_out()
             result = await client.send_code_request(phone)
             self._state().update(
                 {"phone": phone, "phone_code_hash": result.phone_code_hash, "client": client}

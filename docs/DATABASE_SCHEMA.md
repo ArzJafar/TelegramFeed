@@ -71,7 +71,8 @@ Purpose: Registered Telegram public channels.
 
 | Field | Type | Null | Key | Notes |
 |-------|------|------|-----|-------|
-| id | BIGINT | NO | PK | Telegram channel ID (stored as absolute, e.g. -100...) |
+| id | BIGINT | NO | PK | surrogate autoincrement primary key (stable, not the Telegram ID) |
+| telegram_id | BIGINT | YES | UQ | Telegram channel ID (stored as absolute, e.g. -100...) |
 | title | VARCHAR(255) | NO | | channel display name |
 | username | VARCHAR(255) | YES | UQ | Telegram public username, nullable |
 | url | VARCHAR(512) | YES | | canonical t.me URL |
@@ -88,8 +89,8 @@ Purpose: Registered Telegram public channels.
 | created_at | TIMESTAMPTZ | NO | | default now |
 | updated_at | TIMESTAMPTZ | NO | | default now |
 
-Indexes: PK(id), UQ(username), FK(category_id).
-Rule: `id` is the Telegram channel ID, not an autoincrement — do not reuse for other sources without a source-type column.
+Indexes: PK(id), UQ(username), UQ(telegram_id), FK(category_id).
+Rule: `id` is a surrogate autoincrement, not the Telegram ID — the Telegram channel ID lives in `telegram_id`.
 
 ### posts
 Purpose: Synchronized Telegram messages. Identity = (channel_id, message_id).

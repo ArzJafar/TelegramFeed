@@ -44,7 +44,7 @@ class SyncService:
             return await self._sync_channel(channel, limit=limit)
 
     async def _sync_channel(self, channel: Channel, limit: Optional[int] = None) -> dict:
-        telegram_client.require_config("sync")
+        await telegram_client.require_config("sync")
         client = await telegram_client.get_client()
 
         limit = limit or channel.sync_history_limit or settings.sync_history_limit

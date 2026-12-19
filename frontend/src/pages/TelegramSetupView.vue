@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
 import { useRouter } from "vue-router"
-import { api } from "@/api/client"
+import { api, ApiError } from "@/api/client"
 import Card from "@/components/ui/Card.vue"
 import Button from "@/components/ui/Button.vue"
 import Input from "@/components/ui/Input.vue"
@@ -96,8 +96,12 @@ async function verifyCode() {
       step.value = "done"
       authorized.value = true
     }
-  } catch {
-    error.value = "Invalid code"
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400 && e.message === "Two-step verification password required.") {
+      step.value = "password"
+    } else {
+      error.value = e instanceof Error ? e.message : "Invalid code"
+    }
   } finally {
     loading.value = false
   }
@@ -110,8 +114,8 @@ async function verifyPassword() {
     await api.telegramConnectPassword({ password: password.value })
     step.value = "done"
     authorized.value = true
-  } catch {
-    error.value = "Invalid password"
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : "Invalid password"
   } finally {
     loading.value = false
   }
@@ -235,7 +239,7 @@ const showApiFields = computed(() => step.value === "credentials" && !configured
       </Card>
 
       <p class="mt-6 text-center text-xs text-surface-500">
-        API credentials are saved to .env (mode 600). They are never shown in logs or API responses.
+        API credentials are stored in the application database and are never shown in logs or API responses.
       </p>
     </div>
   </div>

@@ -14,8 +14,8 @@ Telegram channels, stores and organizes them, and presents them in a searchable 
 you can follow many Telegram channels without opening Telegram itself.
 
 TelegramFeed is intended for individuals and internal organizations that want a self-hosted,
-Docker-deployed feed aggregator. The current release is **v1** (first stable checkpoint). See the
-[License](#18-license) section for licensing details.
+Docker-deployed feed aggregator. The current stable release is **v1**; main tracks post-v1
+development. See the [License](#18-license) section for licensing details.
 
 ---
 
@@ -79,8 +79,8 @@ supports English (LTR) and Persian (RTL) layouts.
 
 ### Release status
 
-Current stable release: **v1** (commit `39f5d29`, tagged `v1`). This is the first stable checkpoint.
-See [License](#17-license) for the license (MIT).
+Current stable release: **v1** (tagged `v1`). Main contains post-v1 fixes and refactors; see
+the GitHub repository for the latest commit.
 
 ---
 

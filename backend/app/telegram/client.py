@@ -8,6 +8,8 @@ from typing import Optional
 from telethon import TelegramClient
 
 from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.services.setting_service import SettingService
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -25,14 +27,24 @@ class TelegramClientManager:
         self._session_path = Path(settings.session_path)
         self._session_file = self._session_path / f"{settings.session_name}.session"
 
+    async def _resolve_credentials(self) -> tuple[Optional[int], Optional[str]]:
+        """Return (api_id, api_hash) from DB settings, falling back to environment."""
+        async with SessionLocal() as session:
+            service = SettingService(session)
+            api_id, api_hash = await service.get_telegram_credentials()
+        resolved_id: Optional[int] = api_id if api_id is not None else settings.api_id
+        resolved_hash: Optional[str] = api_hash if api_hash is not None else settings.api_hash
+        return resolved_id, resolved_hash
+
     async def get_client(self) -> TelegramClient:
         async with self._lock:
             if self._client is None:
                 self._session_path.mkdir(parents=True, exist_ok=True)
+                api_id, api_hash = await self._resolve_credentials()
                 self._client = TelegramClient(
                     str(self._session_file),
-                    settings.api_id,
-                    settings.api_hash,
+                    api_id,
+                    api_hash,
                 )
                 await self._client.connect()
                 if not await self._client.is_user_authorized():
@@ -63,14 +75,11 @@ class TelegramClientManager:
     def session_file(self) -> Path:
         return self._session_file
 
-    @property
-    def is_configured(self) -> bool:
-        return bool(settings.api_id and settings.api_hash)
-
-    def require_config(self, action: str) -> None:
-        if not settings.api_id or not settings.api_hash:
+    async def require_config(self, action: str) -> None:
+        api_id, api_hash = await self._resolve_credentials()
+        if not api_id or not api_hash:
             raise RuntimeError(
-                f"Telegram API_ID/API_HASH not configured. Set them in .env before {action}."
+                f"Telegram API_ID/API_HASH not configured. Set them before {action}."
             )
 
 
