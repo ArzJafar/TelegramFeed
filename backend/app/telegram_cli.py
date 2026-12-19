@@ -11,7 +11,12 @@ import logging
 from pathlib import Path
 
 from telethon import TelegramClient
-from telethon.errors import SessionPasswordNeededError, PhoneCodeInvalidError, PhoneNumberInvalidError, FloodWaitError
+from telethon.errors import (
+    FloodWaitError,
+    PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
+    SessionPasswordNeededError,
+)
 
 from app.core.config import get_settings
 
@@ -33,6 +38,20 @@ async def _prompt_phone() -> str:
         print("Please include the country code, e.g. +989...")
 
 
+async def _complete_2fa(client: TelegramClient, sess: Path) -> int:
+    pw = getpass.getpass("Two-step verification password (input hidden): ")
+    try:
+        await client.sign_in(password=pw)
+    except Exception as exc:
+        print(f"2FA failed: {exc}")
+        return 1
+    else:
+        me = await client.get_me()
+        print(f"Authorized (2FA): {me.first_name} {me.last_name}" if me else "Authorized (2FA).")
+        print(f"Session saved to: {sess}")
+        return 0
+
+
 async def run_interactive_connect() -> int:
     settings = get_settings()
     if not settings.api_id or not settings.api_hash:
@@ -41,52 +60,45 @@ async def run_interactive_connect() -> int:
 
     sess = _session_path()
     if sess.exists():
-        print(f"A session already exists at {sess}. To re-authenticate, remove it first or use 'reconnect' with --force.")
+        print(
+            f"A session already exists at {sess}. To re-authenticate, remove it first or use 'reconnect' with --force."
+        )
         # proceed anyway to allow re-auth (will prompt)
 
     client = TelegramClient(str(sess), settings.api_id, settings.api_hash)
-    await client.connect()
-
-    if await client.is_user_authorized():
-        me = await client.get_me()
-        print(f"Already authorized as: {me.first_name} {me.last_name} (@{me.username})" if me else "Already authorized.")
-        await client.disconnect()
-        return 0
-
     try:
-        phone = await _prompt_phone()
-        await client.start(phone=phone)
-        me = await client.get_me()
-        print(f"Authorized as: {me.first_name} {me.last_name} (@{me.username})" if me else "Authorized.")
-        print(f"Session saved to: {sess}")
-        await client.disconnect()
-        return 0
-    except SessionPasswordNeededError:
-        # two-step verification
-        pw = getpass.getpass("Two-step verification password (input hidden): ")
-        try:
-            await client.sign_in(password=pw)
+        await client.connect()
+        if await client.is_user_authorized():
             me = await client.get_me()
-            print(f"Authorized (2FA): {me.first_name} {me.last_name}" if me else "Authorized (2FA).")
+            print(
+                f"Already authorized as: {me.first_name} {me.last_name} (@{me.username})"
+                if me
+                else "Already authorized."
+            )
+        else:
+            phone = await _prompt_phone()
+            await client.start(phone=phone)
+            me = await client.get_me()
+            print(
+                f"Authorized as: {me.first_name} {me.last_name} (@{me.username})"
+                if me
+                else "Authorized."
+            )
             print(f"Session saved to: {sess}")
-            await client.disconnect()
-            return 0
-        except Exception as exc:  # noqa: BLE001
-            print(f"2FA failed: {exc}")
-            await client.disconnect()
-            return 1
+    except SessionPasswordNeededError:
+        return await _complete_2fa(client, sess)
     except (PhoneNumberInvalidError, PhoneCodeInvalidError) as exc:
         print(f"Login failed (check phone/code): {exc}")
-        await client.disconnect()
         return 1
     except FloodWaitError as exc:
         print(f"Telegram rate limit: wait {exc.seconds}s and try again.")
-        await client.disconnect()
         return 1
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"Connection error: {exc}")
-        await client.disconnect()
         return 1
+    finally:
+        await client.disconnect()
+    return 0
 
 
 if __name__ == "__main__":
