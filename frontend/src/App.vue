@@ -56,6 +56,13 @@ onMounted(() => {
 
 <template>
   <div class="flex h-screen overflow-hidden bg-surface-950 text-surface-100" :dir="isRtl ? 'rtl' : 'ltr'">
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:absolute focus:start-4 focus:top-4 focus:z-50 focus:rounded-button focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:text-white"
+    >
+      Skip to content
+    </a>
+
     <!-- Mobile overlay -->
     <div
       v-if="mobileMenuOpen"
@@ -95,7 +102,7 @@ onMounted(() => {
         @toggle-lang="setLang(isRtl ? 'en' : 'fa')"
       />
 
-      <main class="min-h-0 flex-1 overflow-y-auto">
+      <main id="main-content" class="min-h-0 flex-1 overflow-y-auto">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" />

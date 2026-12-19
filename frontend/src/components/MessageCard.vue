@@ -18,9 +18,11 @@ const apiBase = () => import.meta.env.VITE_API_BASE || "/api/v1"
 const mediaUrl = (post: Post): string =>
   post.media?.file_id ? `${apiBase()}/media/${encodeURIComponent(post.media.file_id)}` : ""
 
-const isImage = (post: Post): boolean => Boolean(post.media_type?.startsWith("image"))
-const isVideo = (post: Post): boolean => Boolean(post.media_type?.startsWith("video"))
-const isAudio = (post: Post): boolean => Boolean(post.media_type?.startsWith("audio"))
+const isImage = (post: Post): boolean =>
+  post.media_type === "photo" || Boolean(post.media_type?.startsWith("image")) || Boolean(post.media?.mime_type?.startsWith("image"))
+const isVideo = (post: Post): boolean => post.media_type === "video" || Boolean(post.media_type?.startsWith("video"))
+const isAudio = (post: Post): boolean =>
+  post.media_type === "audio" || post.media_type === "voice" || Boolean(post.media_type?.startsWith("audio"))
 
 const sizeKb = (post: Post): string => {
   if (!post.media) return ""
@@ -73,6 +75,7 @@ function onImgError(e: Event) {
     "
   >
     <div v-if="!post.is_read" class="absolute inset-y-0 start-0 w-1 bg-accent" aria-hidden="true"></div>
+    <span v-if="!post.is_read" class="sr-only">Unread message.</span>
 
     <div class="p-4 sm:p-5">
       <!-- Header -->
