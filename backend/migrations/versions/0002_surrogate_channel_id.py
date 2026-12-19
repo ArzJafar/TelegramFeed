@@ -74,7 +74,7 @@ def upgrade() -> None:
     # 2. Shadow table with surrogate id + telegram_id + resolved_at.
     op.create_table(
         "channels_new",
-        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
         sa.Column("telegram_id", sa.BigInteger(), nullable=True, unique=True),
         sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("title", sa.String(255), nullable=False),
