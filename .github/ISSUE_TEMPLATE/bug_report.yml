@@ -1,0 +1,76 @@
+name: Bug report
+description: Create a report to help us improve TelegramFeed
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please search existing issues before opening a new one.
+        **Never** include Telegram API credentials, session files, passwords, or secrets in this report.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Which release or commit are you running? (e.g. v1, or the short commit hash)
+      placeholder: v1
+    validations:
+      required: true
+
+  - type: input
+    id: deployment
+    attributes:
+      label: Deployment method
+      description: Docker Compose, Podman, or bare Python?
+      placeholder: Docker Compose
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      description: |
+        Paste relevant logs (from `./telegramfeed logs api` or Docker Compose).
+        **Redact any secrets** before pasting.
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission checklist
+      options:
+        - label: I searched existing issues for this problem
+          required: true
+        - label: I did not include secrets, API credentials, or session data
+          required: true
+        - label: I am running the latest release / commit
+          required: true
