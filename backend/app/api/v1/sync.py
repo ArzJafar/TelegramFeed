@@ -23,7 +23,7 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 @router.post("/reconcile", response_model=ReconcileResponse, tags=["sync"])
 async def reconcile(
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     sync_service = SyncService(session)
     await sync_service.request_reconcile()
@@ -33,7 +33,7 @@ async def reconcile(
 @router.get("/status", response_model=SyncStatusResponse, tags=["sync"])
 async def sync_status(
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     result = await session.execute(select(Channel).order_by(Channel.title.asc()))
     channels = result.scalars().all()
@@ -66,7 +66,7 @@ async def sync_jobs(
     limit: int = 50,
     status_filter: Optional[str] = None,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     sync_service = SyncService(session)
     jobs = await sync_service.get_jobs(limit=limit, status=status_filter)

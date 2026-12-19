@@ -39,8 +39,7 @@ async def _assert_posts_exist(session: AsyncSession, keys: list[PostKey]) -> Non
     if not keys:
         return
     conditions = [
-        (Post.channel_id == k.channel_id) & (Post.message_id == k.message_id)
-        for k in keys
+        (Post.channel_id == k.channel_id) & (Post.message_id == k.message_id) for k in keys
     ]
     result = await session.execute(select(Post).where(or_(*conditions)))
     found = {(r.channel_id, r.message_id) for r in result.scalars().all()}
@@ -56,7 +55,7 @@ async def _assert_posts_exist(session: AsyncSession, keys: list[PostKey]) -> Non
 async def update_read(
     payload: ReadUpdateRequest,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     """Mark a batch of posts as read/unread (idempotent)."""
     keys = [(k.channel_id, k.message_id) for k in payload.posts]
@@ -73,9 +72,13 @@ async def update_read(
         }
         for channel_id, message_id in keys
     ]
-    stmt = insert(ReadingState).values(rows).on_conflict_do_update(
-        index_elements=["user_id", "channel_id", "message_id"],
-        set_={"is_read": insert(ReadingState).excluded.is_read},
+    stmt = (
+        insert(ReadingState)
+        .values(rows)
+        .on_conflict_do_update(
+            index_elements=["user_id", "channel_id", "message_id"],
+            set_={"is_read": insert(ReadingState).excluded.is_read},
+        )
     )
     await session.execute(stmt)
     await session.commit()
@@ -86,16 +89,20 @@ async def update_read(
 async def bookmark_post(
     payload: BookmarkRequest,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     """Bookmark a post (idempotent)."""
     await _assert_posts_exist(session, [payload])
     insert = _dialect_insert(session)
-    stmt = insert(Bookmark).values(
-        user_id=current_user.id,
-        channel_id=payload.channel_id,
-        message_id=payload.message_id,
-    ).on_conflict_do_nothing(index_elements=["user_id", "channel_id", "message_id"])
+    stmt = (
+        insert(Bookmark)
+        .values(
+            user_id=current_user.id,
+            channel_id=payload.channel_id,
+            message_id=payload.message_id,
+        )
+        .on_conflict_do_nothing(index_elements=["user_id", "channel_id", "message_id"])
+    )
     await session.execute(stmt)
     await session.commit()
     return {"bookmarked": True}
@@ -105,12 +112,11 @@ async def bookmark_post(
 async def unbookmark_post(
     payload: BookmarkRequest,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     """Remove a bookmark (idempotent)."""
     await session.execute(
-        delete(Bookmark)
-        .where(
+        delete(Bookmark).where(
             Bookmark.user_id == current_user.id,
             Bookmark.channel_id == payload.channel_id,
             Bookmark.message_id == payload.message_id,

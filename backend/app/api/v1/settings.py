@@ -26,13 +26,11 @@ ALLOWED_KEYS = {
 @router.get("", response_model=list[SettingOut], tags=["settings"])
 async def list_settings(
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     service = SettingService(session)
     settings = await service.list_settings()
-    return [
-        SettingOut.model_validate(s) for s in settings
-    ]
+    return [SettingOut.model_validate(s) for s in settings]
 
 
 @router.patch("/{key}", response_model=SettingOut, tags=["settings"])
@@ -40,7 +38,7 @@ async def update_setting(
     key: str,
     payload: SettingUpdate,
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(require_admin),
+    current_user=Depends(require_admin),
 ):
     if key not in ALLOWED_KEYS:
         raise HTTPException(

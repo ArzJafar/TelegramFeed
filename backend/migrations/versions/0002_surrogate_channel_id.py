@@ -27,7 +27,14 @@ depends_on = None
 # Tables with a FK column channel_id -> channels.id (drop/recreate constraints).
 FK_TABLES = ["posts", "media", "synchronization_states"]
 # All tables holding a channel_id that must be remapped (incl. no-FK tables).
-REMAP_TABLES = ["posts", "media", "reading_states", "bookmarks", "synchronization_states", "sync_jobs"]
+REMAP_TABLES = [
+    "posts",
+    "media",
+    "reading_states",
+    "bookmarks",
+    "synchronization_states",
+    "sync_jobs",
+]
 
 # ondelete action per FK table for recreation.
 FK_ONDELETE = {
@@ -103,7 +110,10 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["category_id"], ["categories.id"], ondelete="SET NULL", name="fk_channels_new_category_id_categories"
+            ["category_id"],
+            ["categories.id"],
+            ondelete="SET NULL",
+            name="fk_channels_new_category_id_categories",
         ),
     )
     op.create_index("ix_channels_new_username", "channels_new", ["username"], unique=True)

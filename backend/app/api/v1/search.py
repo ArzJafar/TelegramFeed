@@ -25,7 +25,7 @@ async def search_posts(
     page_size: int = Query(50, ge=1, le=200),
     sort: str = Query("-sent_at"),
     session: AsyncSession = Depends(get_db),
-    current_user = Depends(get_current_user),
+    current_user=Depends(get_current_user),
 ):
     service = SearchService(session, user_id=current_user.id)
     items, total, pages = await service.search(

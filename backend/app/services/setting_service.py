@@ -25,14 +25,20 @@ class SettingService:
         self.session = session
 
     async def list_settings(self):
-        result = await self.session.execute(select(ApplicationSetting).order_by(ApplicationSetting.key.asc()))
+        result = await self.session.execute(
+            select(ApplicationSetting).order_by(ApplicationSetting.key.asc())
+        )
         return result.scalars().all()
 
     async def get(self, key: str) -> Optional[ApplicationSetting]:
-        result = await self.session.execute(select(ApplicationSetting).where(ApplicationSetting.key == key))
+        result = await self.session.execute(
+            select(ApplicationSetting).where(ApplicationSetting.key == key)
+        )
         return result.scalar_one_or_none()
 
-    async def set(self, key: str, value: Optional[str], description: Optional[str] = None) -> ApplicationSetting:
+    async def set(
+        self, key: str, value: Optional[str], description: Optional[str] = None
+    ) -> ApplicationSetting:
         setting = await self.get(key)
         if setting:
             setting.value = value

@@ -21,9 +21,17 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 TEST_TABLE_NAMES = [
-    "users", "user_sessions", "categories", "channels", "media", "posts",
-    "reading_states", "bookmarks", "synchronization_states",
-    "application_settings", "sync_jobs",
+    "users",
+    "user_sessions",
+    "categories",
+    "channels",
+    "media",
+    "posts",
+    "reading_states",
+    "bookmarks",
+    "synchronization_states",
+    "application_settings",
+    "sync_jobs",
 ]
 
 
@@ -86,6 +94,7 @@ async def test_health_ready_db_failure():
 
     Overrides the get_db dependency with a session whose execute() always raises.
     """
+
     async def failing_get_db():
         session = FailingSession()
         yield session
@@ -120,9 +129,7 @@ async def test_worker_main_module_has_main_guard():
     """worker/main.py has if __name__ == '__main__' block."""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location(
-        "app.worker.main", "backend/app/worker/main.py"
-    )
+    spec = importlib.util.spec_from_file_location("app.worker.main", "backend/app/worker/main.py")
     module = importlib.util.module_from_spec(spec)
     # Just verify it imports without error
     assert module is not None
