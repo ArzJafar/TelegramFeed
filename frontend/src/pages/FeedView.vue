@@ -23,6 +23,26 @@ const activeBookmarks = computed(
   () => feed.bookmarked === true && feed.is_read == null && feed.channel_id == null && feed.category_id == null && !feed.search,
 )
 
+const activeFilters = computed(() => {
+  const list: { key: string; label: string; clear: () => void }[] = []
+  if (feed.search) list.push({ key: "search", label: `Search: ${feed.search}`, clear: () => { feed.search = ""; feed.applySearch() } })
+  if (feed.channel_id != null) {
+    const ch = channels.value.find((c) => c.id === feed.channel_id)
+    list.push({ key: "channel", label: ch?.title ?? `Channel ${feed.channel_id}`, clear: () => feed.setChannel(undefined) })
+  }
+  if (feed.category_id != null) {
+    const cat = categories.value.find((c) => c.id === feed.category_id)
+    list.push({ key: "category", label: cat?.name ?? `Category ${feed.category_id}`, clear: () => feed.setCategory(undefined) })
+  }
+  if (feed.is_read === false) list.push({ key: "unread", label: "Unread", clear: () => feed.setReadState(undefined) })
+  if (feed.bookmarked === true) list.push({ key: "bookmarks", label: "Bookmarks", clear: () => feed.setBookmarked(undefined) })
+  return list
+})
+
+function toggleSort() {
+  feed.setSort(feed.sort === "-sent_at" ? "sent_at" : "-sent_at")
+}
+
 async function loadMeta() {
   loadingChannels.value = true
   try {
@@ -60,7 +80,27 @@ onMounted(() => {
           {{ feed.loading ? "Loading…" : `${feed.total} posts` }}
         </p>
       </div>
-      <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">Clear filters</Button>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex items-center rounded-full border border-surface-700 p-0.5" role="group" aria-label="Sort">
+          <button
+            type="button"
+            class="rounded-full px-2.5 py-1 text-xs transition-colors"
+            :class="feed.sort === '-sent_at' ? 'bg-surface-800 text-surface-100' : 'text-surface-400 hover:text-surface-200'"
+            @click="feed.setSort('-sent_at')"
+          >
+            Newest
+          </button>
+          <button
+            type="button"
+            class="rounded-full px-2.5 py-1 text-xs transition-colors"
+            :class="feed.sort === 'sent_at' ? 'bg-surface-800 text-surface-100' : 'text-surface-400 hover:text-surface-200'"
+            @click="feed.setSort('sent_at')"
+          >
+            Oldest
+          </button>
+        </div>
+        <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">Clear filters</Button>
+      </div>
     </div>
 
     <!-- Quick filters -->
@@ -89,6 +129,26 @@ onMounted(() => {
       >
         Bookmarks
       </button>
+    </div>
+
+    <!-- Active filter chips -->
+    <div v-if="activeFilters.length" class="mb-3 flex flex-wrap items-center gap-2">
+      <span class="text-xs text-surface-500">Active filters:</span>
+      <span
+        v-for="f in activeFilters"
+        :key="f.key"
+        class="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent"
+      >
+        {{ f.label }}
+        <button
+          type="button"
+          class="grid h-4 w-4 place-items-center rounded-full hover:bg-accent/20"
+          :aria-label="`Remove ${f.label}`"
+          @click="f.clear"
+        >
+          <Icon name="close" :size="11" />
+        </button>
+      </span>
     </div>
 
     <!-- Channel filter -->

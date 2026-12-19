@@ -65,6 +65,12 @@ export const useFeedStore = defineStore("feed", () => {
     fetchFeed()
   }
 
+  function setSort(value: string) {
+    sort.value = value
+    page.value = 1
+    fetchFeed()
+  }
+
   function resetFilters() {
     search.value = ""
     channel_id.value = undefined
@@ -98,6 +104,6 @@ export const useFeedStore = defineStore("feed", () => {
   return {
     items, total, page, page_size, pages, loading, error,
     search, channel_id, category_id, is_read, bookmarked, sort,
-    fetchFeed, applySearch, setChannel, setCategory, setReadState, setBookmarked, resetFilters, toggleBookmark, markRead,
+    fetchFeed, applySearch, setChannel, setCategory, setReadState, setBookmarked, setSort, resetFilters, toggleBookmark, markRead,
   }
 })
