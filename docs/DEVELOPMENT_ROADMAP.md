@@ -1,6 +1,8 @@
 # TelegramFeed — Development Roadmap
 
 > **Implementation status:** M1–M7 core are implemented and covered by automated tests (backend ruff clean, 21 tests passing including a full API DB flow, Alembic validated in PostgreSQL offline mode; frontend builds and typechecks). M8 (full UI/UX polish), M9 (iframe hardening/CSP verified in deployment), and M10 (production readiness/security review) remain in progress. See the Phase B report for details.
+>
+> **Phase mapping:** the modernization brief defines Phase 0–8 (audit → UI/UX → feed/media → media cache → multi-user → advanced settings → updates → advanced features → production readiness), detailed in `docs/PROJECT_AUDIT.md` §12.2/§15. The M0–M10 milestones below are the earlier milestone plan; Phase 0 (audit & foundation) is complete. Phase 1 (UI/UX redesign) is next and requires explicit approval.
 
 Effort is expressed relatively: **S** (small), **M** (medium), **L** (large). These are estimates with explicit assumptions, not fixed dates.
 

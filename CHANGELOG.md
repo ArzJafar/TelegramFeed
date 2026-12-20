@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Phase 0 — Audit & foundation (2026-12-20)
+- Added `docs/PROJECT_AUDIT.md` verified findings (media backfill root cause, auth/settings/sync/deployment gaps) and ADRs `docs/decisions/0001–0004`.
+- Added `docs/development.md`, `docs/configuration.md`, `docs/troubleshooting.md`, `docs/upgrading.md`.
+- Recorded baseline verification (backend 46 passed/3 skipped, frontend 11 tests, lint 0 errors/483 warnings, typecheck/build/compose/script checks, GreenCI doctor/list). Full `greenci run` deferred to the pre-push gate.
+
 ### Fixed
 - Backend: resolved Ruff TRY300/RUF100 findings and unified safe Telethon client disconnect in `app/telegram_cli.py`
 - CI: declared `pydantic-settings` in runtime dependencies; backup/restore workflow installs full runtime + test deps

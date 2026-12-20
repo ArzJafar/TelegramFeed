@@ -207,7 +207,7 @@ Based on the roadmap documentation (docs/DEVELOPMENT_ROADMAP.md) and code analys
 
 | Area | Issue | Impact |
 |------|-------|--------|
-| **Media pipeline** | Photos/videos not appearing in current interface — root cause likely in sync → media DTO → frontend rendering chain. Media metadata exists in DB but may not render correctly. | Users cannot see media from subscribed channels |
+| **Media pipeline** | Photos/videos not appearing. Verified: 348/439 posts have `media_type`, but the `media` table is empty (0 rows), 0 posts have `media_file_id`, and `/data/media` is empty, despite recent successful syncs. Historical rows were persisted without `Media` records/links and the incremental cursor is past them, so they are not backfilled. | Users cannot see media from subscribed channels; feed returns `media_type` but `media=null`
 | **Single-user architecture** | All data belongs to user_id=1 (MVP hardcoded in sync worker). Reading states and bookmarks use user_id=1 hardcode. | No true multi-user support; cannot have multiple users on one installation |
 | **Role model** | User.role column defaults to "admin" but no granular permissions implemented. Admin-only enforcement via `require_admin` dependency. | All authenticated users effectively have admin privileges |
 | **Hardcoded user_id=1** | Worker sync uses `user_id=1` for ReadingState creation; multiple places hardcode user 1. | Limits to single user; prevents real multi-user deployment |
@@ -235,16 +235,41 @@ Based on the roadmap documentation (docs/DEVELOPMENT_ROADMAP.md) and code analys
 | **No theme control in UI** | Settings don't have theme switcher (only .env driven) | Users can't switch themes from the UI |
 | **No discoverable shortcuts** | Nowhere | Users can't learn keyboard shortcuts |
 
-## 7. Media Bugs
+## 7. Media Bugs (verified 2026-12-20)
 
-The media pipeline has a known issue where photos and videos may not appear correctly in the feed. The root cause is likely a combination of:
+Symptom: photos/videos do not render in the feed.
 
-1. **Synchronization**: Worker may not be downloading media for all messages, or download may fail silently
-2. **Media DTO**: The `MediaDTO` in schemas/media.py excludes `storage_path` but the frontend constructs media URLs using `post.media.file_id` → `/api/v1/media/{file_id}`. If the media file isn't on disk or the path is wrong, the endpoint returns 404.
-3. **Frontend rendering**: MessageCard.vue renders media via `mediaUrl(post)` which calls `/api/v1/media/${encodeURIComponent(post.media.file_id)}`. If `post.media` is null or `file_id` is missing, no media displays.
-4. **Path traversal protection**: `_resolve_safe_path` in media.py prevents path traversal but may over-block in some configurations.
+**Verified data state (PostgreSQL `telegramfeed`):**
 
-The actual reason photos/videos are not appearing needs investigation through the full pipeline: Telethon sync → message_normalizer → Media model → MediaDTO → API endpoint → frontend MediaCard component.
+| Check | Result |
+|-------|--------|
+| `media` rows | 0 |
+| Posts with `media_file_id IS NOT NULL` | 0 of 439 |
+| Posts with `media_type IS NOT NULL` | 348 of 439 |
+| `/data/media` files | 0 |
+| Channels `last_sync_at` / status | 2026-12-20 10:05 UTC / `ok` |
+
+**Code path:** `app/telegram/sync.py` normalizes each message (`_extract_media` sets `media.file_id`
+from the Telethon media id), then on insert calls `_upsert_media_reference` (creates/updates `Media`
+by `file_id` and sets `post.media_file_id`) and `_ensure_media_file` (downloads when
+`media_enabled`, MIME is image/video/audio, and size is within `media_max_size_mb`, then stores
+`storage_path`/`size_bytes`/`mime_type`). Download exceptions are logged as warnings and swallowed.
+The existing-post branch links media but does not re-download, and the incremental cursor
+(`channels.synced_message_id` / `synchronization_states`) is past the historical media posts.
+
+**Root cause (verified):** historical media-bearing rows were persisted without `Media` records or
+`media_file_id` links (seeded/imported, or inserted before media linking) and the incremental sync
+cursor is beyond them, so the current pipeline does not backfill them. This is a data/backfill gap,
+not only a DTO/URL/rendering issue. The API correctly returns `media_type` with `media=null`
+(`MediaDTO` excludes `storage_path`), and the frontend renders media only when `post.media` exists.
+
+**Impact:** feed items show media metadata but no media; the old `MessageCard` shows a placeholder
+rather than the image/video.
+
+**Phase 2 direction:** add a resumable, lease-aware media backfill/job (ADR-0001) for posts with
+`media_type IS NOT NULL AND media_file_id IS NULL`, harden both insert and update paths, record
+download failures instead of swallowing them, add a "media unavailable" state, and cover
+insert-vs-update linking with tests. Full re-sync remains a fallback for unreachable sources.
 
 ## 8. Multi-User Architecture Gaps
 
@@ -284,23 +309,25 @@ The actual reason photos/videos are not appearing needs investigation through th
 
 ## 11. Documentation Gaps
 
-| Document | Status | Needed Updates |
-|----------|--------|----------------|
-| **README.md** | Good | Update to reflect modern UI; add upgrade instructions |
-| **CHANGELOG.md** | Basic | Needs updates during each phase |
-| **CONTRIBUTING.md** | Good | Add multi-user development guidelines |
-| **SECURITY.md** | Good | Add multi-user security considerations |
-| **docs/architecture.md** | Good | Update for multi-user, new design |
-| **docs/development.md** | N/A | Needs to be created/updated |
-| **docs/configuration.md** | N/A | Needs to be created |
-| **docs/deployment.md** | Good | Update for new features |
-| **docs/backup-restore.md** | Good | Add multi-user considerations |
-| **docs/troubleshooting.md** | N/A | Needs to be created |
-| **docs/api.md** | N/A | Needs to be created from API specs |
-| **docs/security.md** | Good | Add findings from audit |
-| **docs/upgrading.md** | N/A | Needs to be created |
-| **docs/decisions/** | N/A | New directory for ADRs |
-| **docs/screenshots/** | N/A | Screenshots of new UI |
+Existing documents are canonical under their current names; the paths below are the targets named
+by the modernization brief. To avoid duplication, the equivalents are mapped rather than copied:
+
+| Brief path | Existing canonical document | Status |
+|-----------|-----------------------------|--------|
+| `docs/architecture.md` | `ARCHITECTURE.md` | Exists (keep; no duplicate) |
+| `docs/security.md` | `SECURITY.md` | Exists (keep; no duplicate) |
+| `docs/deployment.md` | `DEPLOYMENT.md` | Exists (keep; no duplicate) |
+| `docs/backup-restore.md` | `BACKUP_RESTORE.md` | Exists (keep; no duplicate) |
+| `docs/api.md` | `API_SPECIFICATION.md` | Exists (keep; no duplicate) |
+| `docs/development.md` | — | Created in Phase 0 |
+| `docs/configuration.md` | — | Created in Phase 0 |
+| `docs/troubleshooting.md` | — | Created in Phase 0 |
+| `docs/upgrading.md` | — | Created in Phase 0 |
+| `docs/decisions/` | `DECISIONS.md` (D-001…) | ADRs 0001–0004 added in Phase 0; `DECISIONS.md` remains the decision log |
+| `docs/screenshots/` | — | Deferred to Phase 1 (UI change) |
+| `CHANGELOG.md` | — | Phase 0 entry added |
+
+README/CHANGELOG/CONTRIBUTING/SECURITY/CODE_OF_CONDUCT exist and will be kept accurate each phase.
 
 ## 12. Recommended Implementation Architecture
 
@@ -394,6 +421,58 @@ Key migrations needed for multi-user support:
 | **6** | In-app updates | Safe update mechanism, version checking, rollback |
 | **7** | Advanced features | Smart feed org, search improvements, reading experience |
 | **8** | Production readiness | Security review, test suite, release candidate |
+
+## 16. Baseline verification and GreenCI (Phase 0)
+
+Run on 2026-12-20 on `feature/telegramfeed-next` (HEAD `2780528`) without changing application
+behavior.
+
+| Check | Result |
+|-------|--------|
+| Backend pytest (SQLite + real PostgreSQL) | 46 passed, 3 skipped |
+| Backend `test_worker_lifecycle.py` (real PostgreSQL) | skipped in this run (see notes) |
+| Alembic `upgrade head` | applies 0001→0003 on a temporary PostgreSQL |
+| Frontend ESLint | 0 errors, 483 warnings |
+| Frontend `vue-tsc --noEmit` | pass |
+| Frontend Vitest | 11 passed (2 files) |
+| Frontend production build | pass |
+| `docker compose config -q` | valid |
+| `bash -n setup.sh telegramfeed` | valid |
+| GreenCI `doctor` / `list` | pass; jobs: backend, frontend, infra, backup-restore, security |
+
+Notes:
+
+- Skips are environment gaps, not code failures: `test_backup_restore.py` skips because
+  `pg_dump/pg_restore/psql` are not installed on the host (the CI image installs
+  `postgresql-client`), and the worker lifecycle test was skipped in this run. CI covers them on
+  GitHub.
+- A temporary PostgreSQL (`tf-test-pg`, 127.0.0.1:55432) was used for real-Postgres checks; it is
+  not a project volume.
+- GreenCI is installed outside the repo (`~/.npm-global/bin/greenci` 0.2.0; clone at
+  `~/Tools/greenci`). `doctor`/`list` pass. A full `greenci run` is deferred to the pre-push gate
+  (Part 3) and is not claimed as GitHub Actions passing.
+- **Working tree:** uncommitted Phase 1 shell scaffolding (`frontend/src/components/shell/*`,
+  `stores/ui.ts`, `styles/tf.css`, `App.vue`, `main.ts`, `index.html`, `styles.css`, deleted old
+  `Sidebar/TopBar`, a 5-line `FeedView` change, `scripts/ui-check.mjs`, `shots/`, `tmp tf.css`) is
+  preserved and is NOT part of this Phase 0 commit. It is not discarded; the user decides how to
+  commit/integrate it.
+- The `jafar` account password was restored to the user-supplied value so authentication could be
+  verified; no credentials are recorded in this document and no other data was changed.
+
+### Key verified findings
+
+- **Media:** see §7 (empty `media` table, 0 links, 348 `media_type`, empty `/data/media`, recent
+  sync `ok`).
+- **Auth/users:** `users.role` defaults to `admin`; setup creates the first admin only; there are no
+  user-management endpoints; `require_admin` guards settings; reading/bookmarks are per-user, but
+  the worker seeds `user_id=1` (hardcoded). Channels/categories are global (no ownership). Settings
+  are a global key-value table, admin-only, whitelisted keys, with `api_id`/`api_hash` stored in the
+  DB and hidden from the list endpoint.
+- **Deployment:** Compose orders `db → migrate → api/worker` with named volumes and healthchecks;
+  the CLI `update/backup/restore/admin` preserves volumes, makes safety backups, validates archives,
+  and never prunes.
+- **Sync:** `SyncJob` leases/attempts, per-channel `SynchronizationState` (flood wait, counters), a
+  single worker owns the Telegram session, and duplicate prevention uses `(channel_id, message_id)`.
 
 ---
 
