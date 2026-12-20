@@ -335,14 +335,14 @@ The actual reason photos/videos are not appearing needs investigation through th
 ### 12.2 Recommended Phase Order
 
 1. **Phase 0 (audit)** ✓ Complete
-2. **Phase 1: Multi-user support** — RBAC, user isolation, global vs personal channels
-3. **Phase 2: UI/UX redesign** — modern editorial design, dark/light themes, Persian RTL
-4. **Phase 3: Media rendering** — fix media pipeline, lightbox, lazy loading
-5. **Phase 4: Media storage & cache** — retention policies, cleanup, dashboard
-6. **Phase 5: Advanced settings** — complete configuration center
-7. **Phase 6: In-app update system** — safe update mechanism
-8. **Phase 7: Advanced product features** — search, reading experience, notifications
-9. **Phase 8: Production readiness** — security review, testing, release
+2. **Phase 1: UI/UX Redesign** — modern editorial design, dark/light themes, Persian RTL, responsive
+3. **Phase 2: Feed Experience & Media Rendering** — fix media pipeline, lightbox, lazy loading, albums
+4. **Phase 3: Media Storage & Cache Management** — configurable retention, cleanup, storage dashboard
+5. **Phase 4: Multi-user & Organizational Support** — RBAC, global vs personal channels, data isolation
+6. **Phase 5: Advanced Settings** — complete configuration center organized into sections
+7. **Phase 6: In-app Update System** — safe update mechanism, version checking, rollback
+8. **Phase 7: Advanced Product Features** — smart feed org, search improvements, reading experience, notifications
+9. **Phase 8: Production Readiness** — security review, test suite, release candidate
 
 ### 12.3 Key Decisions Requiring Approval
 
