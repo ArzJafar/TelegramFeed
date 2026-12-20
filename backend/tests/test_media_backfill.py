@@ -101,7 +101,9 @@ async def _seed_admin_and_channel(session):
     return user, channel
 
 
-async def _make_post(session, channel_id, message_id, media_type="photo", media_file_id=None, sent_at=None):
+async def _make_post(
+    session, channel_id, message_id, media_type="photo", media_file_id=None, sent_at=None
+):
     if sent_at is None:
         sent_at = datetime.now(timezone.utc)
     post = Post(
@@ -234,9 +236,10 @@ async def test_process_job_download_success(client, tmp_path):
     media_root = tmp_path / "media"
     media_root.mkdir()
 
-    with patch(
-        "app.services.media_backfill_service.settings.media_root", str(media_root)
-    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+    with (
+        patch("app.services.media_backfill_service.settings.media_root", str(media_root)),
+        patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr,
+    ):
         mock_client = AsyncMock()
         mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
         mock_entity = MagicMock()
@@ -275,14 +278,18 @@ async def test_process_job_download_success(client, tmp_path):
 
             async with Session() as session:
                 svc = MediaBackfillService(session)
-                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                result = await session.execute(
+                    select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+                )
                 job = result.scalar_one()
                 state = await svc.process_job(job)
 
         assert state == "downloaded"
 
         async with Session() as session:
-            result = await session.execute(select(Post).where(Post.channel_id == channel.id, Post.message_id == 1))
+            result = await session.execute(
+                select(Post).where(Post.channel_id == channel.id, Post.message_id == 1)
+            )
             post = result.scalar_one()
             assert post.media_file_id is not None
             result = await session.execute(select(Media).where(Media.file_id == "file-123"))
@@ -311,7 +318,10 @@ async def test_process_job_message_unavailable(client):
         async with Session() as session:
             svc = MediaBackfillService(session)
             from sqlalchemy import select
-            result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+
+            result = await session.execute(
+                select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+            )
             job = result.scalar_one()
             state = await svc.process_job(job)
 
@@ -336,7 +346,9 @@ async def test_process_job_floodwait_retry_scheduled(client):
         async with Session() as session:
             _, channel = await _seed_admin_and_channel(session)
             await _make_post(session, channel.id, 1, media_type="photo")
-            job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending", max_attempts=5)
+            job = MediaBackfillJob(
+                channel_id=channel.id, post_message_id=1, status="pending", max_attempts=5
+            )
             session.add(job)
             await session.commit()
             job_id = job.id
@@ -344,7 +356,10 @@ async def test_process_job_floodwait_retry_scheduled(client):
         async with Session() as session:
             svc = MediaBackfillService(session)
             from sqlalchemy import select
-            result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+
+            result = await session.execute(
+                select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+            )
             job = result.scalar_one()
             state = await svc.process_job(job)
 
@@ -416,9 +431,7 @@ async def test_sync_insert_links_media(client):
         await session.commit()
 
         assert post.media_file_id is not None
-        result = await session.execute(
-            select(Media).where(Media.file_id == "file-insert")
-        )
+        result = await session.execute(select(Media).where(Media.file_id == "file-insert"))
         media = result.scalar_one()
         assert media.storage_path == ""
         assert media.channel_id == channel.id
@@ -457,9 +470,7 @@ async def test_sync_update_links_media(client):
         await session.commit()
 
         assert result.media_file_id is not None
-        result2 = await session.execute(
-            select(Media).where(Media.file_id == "file-update")
-        )
+        result2 = await session.execute(select(Media).where(Media.file_id == "file-update"))
         media = result2.scalar_one()
         assert media is not None
 
@@ -510,7 +521,9 @@ async def test_auto_discover_creates_jobs_and_marks_marker(client):
     # Marker should be durably recorded in settings.
     async with Session() as session:
         row = await session.execute(
-            select(ApplicationSetting).where(ApplicationSetting.key == "media_backfill_last_discovery_at")
+            select(ApplicationSetting).where(
+                ApplicationSetting.key == "media_backfill_last_discovery_at"
+            )
         )
         assert row.scalar_one() is not None
 
@@ -594,11 +607,13 @@ async def test_process_job_document_downloaded(client, tmp_path):
         async def _dl(media, file):
             Path(file).parent.mkdir(parents=True, exist_ok=True)
             Path(file).write_bytes(b"pdf-content")
+
         return _dl
 
-    with patch(
-        "app.services.media_backfill_service.settings.media_root", str(media_root)
-    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+    with (
+        patch("app.services.media_backfill_service.settings.media_root", str(media_root)),
+        patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr,
+    ):
         mock_client = AsyncMock()
         mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
         mock_client.get_entity = AsyncMock(return_value=MagicMock())
@@ -629,13 +644,17 @@ async def test_process_job_document_downloaded(client, tmp_path):
 
             async with Session() as session:
                 svc = MediaBackfillService(session)
-                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                result = await session.execute(
+                    select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+                )
                 job = result.scalar_one()
                 state = await svc.process_job(job)
 
             assert state == "downloaded"
             async with Session() as session:
-                result = await session.execute(select(Post).where(Post.channel_id == channel.id, Post.message_id == 1))
+                result = await session.execute(
+                    select(Post).where(Post.channel_id == channel.id, Post.message_id == 1)
+                )
                 post = result.scalar_one()
                 assert post.media_file_id is not None
                 result = await session.execute(select(Media).where(Media.file_id == "file-pdf"))
@@ -653,11 +672,13 @@ async def test_process_job_missing_disk_file_redownloads(client, tmp_path):
         async def _dl(media, file):
             Path(file).parent.mkdir(parents=True, exist_ok=True)
             Path(file).write_bytes(b"image-content")
+
         return _dl
 
-    with patch(
-        "app.services.media_backfill_service.settings.media_root", str(media_root)
-    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+    with (
+        patch("app.services.media_backfill_service.settings.media_root", str(media_root)),
+        patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr,
+    ):
         mock_client = AsyncMock()
         mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
         mock_client.get_entity = AsyncMock(return_value=MagicMock())
@@ -700,7 +721,9 @@ async def test_process_job_missing_disk_file_redownloads(client, tmp_path):
 
             async with Session() as session:
                 svc = MediaBackfillService(session)
-                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                result = await session.execute(
+                    select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+                )
                 job = result.scalar_one()
                 state = await svc.process_job(job)
 
@@ -731,7 +754,9 @@ async def test_process_job_retry_exhaustion(client):
 
         async with Session() as session:
             svc = MediaBackfillService(session)
-            result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+            result = await session.execute(
+                select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+            )
             job = result.scalar_one()
             state = await svc.process_job(job)
 
@@ -772,7 +797,9 @@ async def test_process_job_dangerous_mime_not_downloaded(client):
 
             async with Session() as session:
                 svc = MediaBackfillService(session)
-                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                result = await session.execute(
+                    select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+                )
                 job = result.scalar_one()
                 state = await svc.process_job(job)
 
@@ -955,11 +982,13 @@ async def test_process_multiple_jobs_in_batches(client, tmp_path):
         async def _dl(media, file):
             Path(file).parent.mkdir(parents=True, exist_ok=True)
             Path(file).write_bytes(b"x")
+
         return _dl
 
-    with patch(
-        "app.services.media_backfill_service.settings.media_root", str(media_root)
-    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+    with (
+        patch("app.services.media_backfill_service.settings.media_root", str(media_root)),
+        patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr,
+    ):
         mock_client = AsyncMock()
         mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
         mock_client.get_entity = AsyncMock(return_value=MagicMock())
@@ -1041,9 +1070,7 @@ async def test_process_job_message_unavailable_worker(client):
         async with Session() as session:
             _, channel = await _seed_admin_and_channel(session)
             await _make_post(session, channel.id, 1, media_type="photo")
-            job = MediaBackfillJob(
-                channel_id=channel.id, post_message_id=1, status="pending"
-            )
+            job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending")
             session.add(job)
             await session.commit()
             job_id = job.id
@@ -1074,9 +1101,7 @@ async def test_process_job_floodwait_schedules_retry(client):
         async with Session() as session:
             _, channel = await _seed_admin_and_channel(session)
             await _make_post(session, channel.id, 1, media_type="photo")
-            job = MediaBackfillJob(
-                channel_id=channel.id, post_message_id=1, status="pending"
-            )
+            job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending")
             session.add(job)
             await session.commit()
             job_id = job.id
@@ -1156,9 +1181,7 @@ async def test_process_job_dangerous_mime_not_downloaded_worker(client):
             async with Session() as session:
                 _, channel = await _seed_admin_and_channel(session)
                 await _make_post(session, channel.id, 1, media_type="photo")
-                job = MediaBackfillJob(
-                    channel_id=channel.id, post_message_id=1, status="pending"
-                )
+                job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending")
                 session.add(job)
                 await session.commit()
                 job_id = job.id
@@ -1203,4 +1226,3 @@ async def test_auto_discover_creates_jobs_idempotently(client):
         second = await svc.auto_discover(interval_seconds=0, limit=100)
         assert first == 2
         assert second == 0
-
