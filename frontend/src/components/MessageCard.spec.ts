@@ -78,6 +78,27 @@ describe("MessageCard", () => {
     expect(w.find("audio").exists()).toBe(true)
   })
 
+  it("renders video media", () => {
+    const w = mount(MessageCard, {
+      props: {
+        post: basePost({
+          content: "",
+          media_type: "video",
+          media: {
+            file_id: "vid1",
+            original_name: "clip.mp4",
+            mime_type: "video/mp4",
+            size_bytes: 10000,
+            width: 640,
+            height: 480,
+            duration_sec: 30,
+          },
+        }),
+      },
+    })
+    expect(w.find("video").exists()).toBe(true)
+  })
+
   it("renders documents as download links", () => {
     const w = mount(MessageCard, {
       props: {

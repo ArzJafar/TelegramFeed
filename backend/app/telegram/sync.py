@@ -152,6 +152,12 @@ class SyncService:
                     # handle media upsert reference
                     if media_data and media_data.get("file_id"):
                         await self._upsert_media_reference(existing, media_data, channel.id)
+                        await self._ensure_media_file(
+                            existing,
+                            media_data,
+                            channel.id,
+                            telegram_identity=channel.username or channel.telegram_id,
+                        )
 
                 # Periodic flush to avoid huge transaction
                 if fetched % 50 == 0:

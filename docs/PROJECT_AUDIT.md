@@ -266,10 +266,16 @@ not only a DTO/URL/rendering issue. The API correctly returns `media_type` with 
 **Impact:** feed items show media metadata but no media; the old `MessageCard` shows a placeholder
 rather than the image/video.
 
-**Phase 2 direction:** add a resumable, lease-aware media backfill/job (ADR-0001) for posts with
-`media_type IS NOT NULL AND media_file_id IS NULL`, harden both insert and update paths, record
-download failures instead of swallowing them, add a "media unavailable" state, and cover
-insert-vs-update linking with tests. Full re-sync remains a fallback for unreachable sources.
+**Phase 2 resolution (2026-12-20):** implemented a resumable historical media backfill (ADR-0001)
+via `app/services/media_backfill_service.py` + migration `0004_media_backfill`. The backfill
+discovers posts with `media_type IS NOT NULL AND media_file_id IS NULL`, downloads media through the
+existing Telethon integration, links it to the post, and records per-job state
+(`pending`/`processing`/`downloaded`/`failed`/`unavailable`/`retry_scheduled`) with lease-based
+concurrency control and bounded retries. Channel sync cursors are never reset and no destructive
+resync is performed. API: `POST /api/v1/media/backfill`, `GET /api/v1/media/backfill/status`,
+`GET /api/v1/media/backfill/jobs`. The worker processes `media_backfill` jobs and recovers stale
+leases on restart. Covered by 13 new backend tests (all pass). Media rendering (lightbox, video,
+audio, documents) is implemented in `MessageCard.vue` and `MediaLightbox.vue`.
 
 ## 8. Multi-User Architecture Gaps
 

@@ -5,6 +5,7 @@ from app.models.bookmark import Bookmark
 from app.models.category import Category
 from app.models.channel import Channel
 from app.models.media import Media
+from app.models.media_backfill_job import MediaBackfillJob
 from app.models.post import Post
 from app.models.reading_state import ReadingState
 from app.models.setting import ApplicationSetting
@@ -20,6 +21,7 @@ __all__ = [
     "Category",
     "Channel",
     "Media",
+    "MediaBackfillJob",
     "Post",
     "ReadingState",
     "SyncJob",

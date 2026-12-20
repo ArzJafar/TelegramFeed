@@ -96,7 +96,9 @@ Implemented features (verified against the source code):
 - **Message search** — full-text search over normalized content (including Persian), with pagination
   and filters (channel, category, date range, read/unread, bookmarked).
 - **Media support** — media files are downloaded and stored locally; served with validated MIME types
-  and path-traversal protection; size limits enforced.
+  and path-traversal protection; size limits enforced. A resumable historical media backfill recovers
+  media for posts that were synchronized before media linking existed (`POST /api/v1/media/backfill`,
+  `GET /api/v1/media/backfill/status`, `GET /api/v1/media/backfill/jobs`).
 - **Bookmarks** — bookmark and unbookmark individual posts.
 - **Read/unread state** — mark posts as read or unread; persisted per user.
 - **Telegram authentication** — web-based Setup Wizard (API ID/Hash, phone, verification code,
@@ -290,6 +292,7 @@ The FastAPI backend serves the API under the base path **`/api/v1/`** (configura
 | Search | `/api/v1/search` | session | Full-text search posts |
 | Posts | `/api/v1/posts/read`, `/api/v1/posts/bookmark` | session | Mark read/unread, bookmark/unbookmark |
 | Media | `/api/v1/media/{file_id}` | session | Serve stored media |
+| Media backfill | `/api/v1/media/backfill`, `/api/v1/media/backfill/status`, `/api/v1/media/backfill/jobs` | session (admin) | Discover, run, and inspect historical media recovery |
 | Sync | `/api/v1/sync/status`, `/api/v1/sync/reconcile` | session (admin) | Sync overview, trigger reconciliation |
 | Settings | `/api/v1/settings` | session (admin) | List/update application settings |
 | Telegram | `/api/v1/telegram/{status,setup,connect/*,disconnect}` | session (admin) | Telegram Setup Wizard API |
@@ -513,6 +516,8 @@ cd ../frontend && npm run lint
 | API not ready | API container failing | `./telegramfeed logs api` |
 | Telegram not authorized | API_ID/API_HASH not set or login incomplete | `./telegramfeed telegram setup` then `./telegramfeed telegram connect` |
 | Worker sync errors | Telegram rate limit (FloodWait) | Wait; worker retries with backoff; check `./telegramfeed logs worker` |
+| Media not rendering | Historical posts lack media links; run backfill | `POST /api/v1/media/backfill`; check `GET /api/v1/media/backfill/status` |
+| Missing media file | Download failed or file removed | `GET /api/v1/media/{file_id}` returns 404; retry backfill for `failed`/`retry_scheduled` jobs |
 | Missing session file | First run or session deleted | `./telegramfeed telegram connect` |
 | Backup/restore failure | Missing archive component | `./telegramfeed doctor`; use the safety backup created before restore |
 | `.env` not found | Running outside project root | Run from the TelegramFeed directory containing `docker-compose.yml` |

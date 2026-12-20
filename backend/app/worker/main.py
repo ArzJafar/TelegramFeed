@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.models.channel import Channel
 from app.models.sync_job import SyncJob
+from app.services.media_backfill_service import MediaBackfillService
 from app.telegram.sync import SyncService as TelegramSyncService
 
 settings = get_settings()
@@ -157,7 +158,22 @@ async def _run_job(job: SyncJob) -> None:
         now = datetime.now(timezone.utc)
 
         try:
-            if job.mode == "reconcile" or job.channel_id is None:
+            if job.mode == "media_backfill":
+                backfill_service = MediaBackfillService(session)
+                recovered = await backfill_service.recover_stale_leases()
+                if recovered:
+                    logger.info("Recovered %s stale backfill lease(s)", recovered)
+                processed = 0
+                max_per_run = 25
+                while processed < max_per_run:
+                    job_claim = await backfill_service.claim_due_job()
+                    if job_claim is None:
+                        break
+                    await backfill_service.process_job(job_claim)
+                    processed += 1
+                result.status = "ok"
+                result.error = None
+            elif job.mode == "reconcile" or job.channel_id is None:
                 stats = await sync_service.reconcile_all(
                     limit_per_channel=settings.sync_history_limit
                 )

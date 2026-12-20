@@ -11,24 +11,36 @@ Common issues and diagnostic steps. For deployment/installation details see `INS
   (`SECRET_KEY`); changing it can invalidate sessions.
 - Check `docker compose ps` and `./telegramfeed logs api` for errors.
 
-## Media not appearing (verified issue)
+## Media not appearing
 
-Phase 0 verified: 348/439 posts have `media_type`, but the `media` table is empty (0 rows), 0 posts
-have `media_file_id`, and `/data/media` is empty, despite recent successful syncs. Historical rows
-were persisted without `Media` records/links and the incremental sync cursor is past them.
+Phase 0 verified: 348/439 posts have `media_type`, but historically the `media` table was empty,
+0 posts had `media_file_id`, and `/data/media` was empty. Phase 2 adds a resumable historical media
+backfill (ADR-0001) so such posts can be recovered without resetting sync cursors or re-syncing.
 
 Checks:
 
 - `GET /api/v1/feed` returns `media_type` but `media: null` for affected posts.
+- `GET /api/v1/media/backfill/status` shows job counts by state (pending/downloaded/failed/unavailable/retry_scheduled).
+- `GET /api/v1/media/backfill/jobs` lists recent jobs with errors and retry info.
 - `docker compose exec db psql -U telegramfeed -d telegramfeed -c "SELECT count(*) FROM media;"`
-  → expect 0 until backfilled.
-- `docker compose exec api ls -la /data/media` → empty.
+  → number of recovered media rows.
+- `docker compose exec api ls -la /data/media` → recovered files.
 - Worker logs for media download errors; confirm `MEDIA_ENABLED=true`, size limits, and that the
   worker has the Telegram session/media volume.
 
-Resolution: Phase 2 adds a resumable backfill (ADR-0001) for posts with media but no link, and
-hardens insert/update paths. Until then, such posts render as text/placeholder. Media that is
-disabled, too large, missing on disk, or from an unavailable source shows an unavailable state.
+Resolution:
+
+1. `POST /api/v1/media/backfill` to discover posts missing media links and enqueue a backfill job
+   (idempotent; existing jobs are not duplicated).
+2. Monitor `GET /api/v1/media/backfill/status` until `downloaded`/`failed`/`unavailable` counts
+   stabilize and `pending` reaches 0.
+3. Retry `failed`/`retry_scheduled` jobs (they are retried automatically with backoff; permanent
+   failures are marked `unavailable`).
+4. Media that is disabled, too large, missing on disk, or from an unavailable source shows an
+   unavailable state in the feed.
+
+Media that is disabled, too large, missing on disk, or from an unavailable source shows an
+unavailable state in the feed.
 
 ## Synchronization not progressing
 

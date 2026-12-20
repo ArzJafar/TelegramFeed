@@ -5,6 +5,7 @@ import RichText from "@/components/ui/RichText.vue"
 import Badge from "@/components/ui/Badge.vue"
 import Avatar from "@/components/ui/Avatar.vue"
 import Icon from "@/components/Icon.vue"
+import MediaLightbox from "@/components/MediaLightbox.vue"
 
 const props = defineProps<{ post: Post }>()
 const emit = defineEmits<{
@@ -12,17 +13,20 @@ const emit = defineEmits<{
   (e: "read", post: Post, isRead: boolean): void
 }>()
 
-const lightbox = ref<string | null>(null)
-
 const apiBase = () => import.meta.env.VITE_API_BASE || "/api/v1"
 const mediaUrl = (post: Post): string =>
   post.media?.file_id ? `${apiBase()}/media/${encodeURIComponent(post.media.file_id)}` : ""
 
 const isImage = (post: Post): boolean =>
-  post.media_type === "photo" || Boolean(post.media_type?.startsWith("image")) || Boolean(post.media?.mime_type?.startsWith("image"))
-const isVideo = (post: Post): boolean => post.media_type === "video" || Boolean(post.media_type?.startsWith("video"))
+  post.media_type === "photo" ||
+  Boolean(post.media_type?.startsWith("image")) ||
+  Boolean(post.media?.mime_type?.startsWith("image"))
+const isVideo = (post: Post): boolean =>
+  post.media_type === "video" || Boolean(post.media_type?.startsWith("video"))
 const isAudio = (post: Post): boolean =>
-  post.media_type === "audio" || post.media_type === "voice" || Boolean(post.media_type?.startsWith("audio"))
+  post.media_type === "audio" ||
+  post.media_type === "voice" ||
+  Boolean(post.media_type?.startsWith("audio"))
 
 const sizeKb = (post: Post): string => {
   if (!post.media) return ""
@@ -54,14 +58,42 @@ function timeAgo(iso: string): string {
 const bookmarkLabel = computed(() => (props.post.is_bookmarked ? "Remove bookmark" : "Add bookmark"))
 const readLabel = computed(() => (props.post.is_read ? "Mark as unread" : "Mark as read"))
 const hasText = computed(() => Boolean(props.post.content && props.post.content.trim()))
+const mediaError = ref<string | null>(null)
+
+const lightboxOpen = ref(false)
+const lightboxItems = ref<{ src: string; alt: string; title?: string }[]>([])
+const lightboxIndex = ref(0)
 
 function openInTelegram() {
   if (props.post.tg_link) window.open(props.post.tg_link, "_blank", "noopener,noreferrer")
 }
 
-function onImgError(e: Event) {
-  const el = e.currentTarget as HTMLImageElement | null
-  if (el) el.classList.add("hidden")
+function openLightbox() {
+  if (!props.post.media?.file_id) return
+  mediaError.value = null
+  lightboxItems.value = [{ src: mediaUrl(props.post), alt: props.post.media.original_name || "image", title: props.post.media.original_name ?? undefined }]
+  lightboxIndex.value = 0
+  lightboxOpen.value = true
+}
+
+function closeLightbox() {
+  lightboxOpen.value = false
+}
+
+function onLightboxError(src: string) {
+  mediaError.value = src
+}
+
+function onImgError() {
+  mediaError.value = mediaUrl(props.post)
+}
+
+function onVideoError() {
+  mediaError.value = mediaUrl(props.post)
+}
+
+function onAudioError() {
+  mediaError.value = mediaUrl(props.post)
 }
 </script>
 
@@ -140,36 +172,58 @@ function onImgError(e: Event) {
 
       <!-- Media -->
       <div v-if="post.media" class="mt-3 overflow-hidden rounded-lg border border-surface-800 bg-surface-950">
-        <button
-          v-if="isImage(post)"
-          type="button"
-          class="block w-full"
-          :aria-label="`Enlarge image: ${post.media.original_name || 'image'}`"
-          @click="lightbox = mediaUrl(post)"
-        >
-          <img
+        <!-- Image -->
+        <div v-if="isImage(post)" class="relative">
+          <button
+            type="button"
+            class="block w-full"
+            :aria-label="`Enlarge image: ${post.media.original_name || 'image'}`"
+            @click="openLightbox"
+          >
+            <img
+              :src="mediaUrl(post)"
+              :alt="post.media.original_name || 'image'"
+              class="max-h-[28rem] w-full object-cover"
+              loading="lazy"
+              decoding="async"
+              @error="onImgError"
+            />
+          </button>
+          <div v-if="mediaError" class="absolute inset-0 flex items-center justify-center bg-surface-950 text-xs text-surface-500">
+            Media unavailable
+          </div>
+        </div>
+
+        <!-- Video -->
+        <div v-else-if="isVideo(post)" class="relative">
+          <video
             :src="mediaUrl(post)"
-            :alt="post.media.original_name || 'image'"
-            class="max-h-[28rem] w-full object-cover"
-            loading="lazy"
-            decoding="async"
-            @error="onImgError"
-          />
-        </button>
-        <video
-          v-else-if="isVideo(post)"
-          :src="mediaUrl(post)"
-          class="max-h-[28rem] w-full bg-surface-950"
-          controls
-          preload="none"
-        ></video>
-        <audio
-          v-else-if="isAudio(post)"
-          :src="mediaUrl(post)"
-          class="w-full p-2"
-          controls
-          preload="none"
-        ></audio>
+            class="max-h-[28rem] w-full bg-surface-950"
+            controls
+            preload="metadata"
+            poster=""
+            @error="onVideoError"
+          ></video>
+          <div v-if="mediaError" class="absolute inset-0 flex items-center justify-center bg-surface-950 text-xs text-surface-500">
+            Video unavailable
+          </div>
+        </div>
+
+        <!-- Audio / Voice -->
+        <div v-else-if="isAudio(post)" class="relative">
+          <audio
+            :src="mediaUrl(post)"
+            class="w-full p-2"
+            controls
+            preload="none"
+            @error="onAudioError"
+          ></audio>
+          <div v-if="mediaError" class="absolute inset-0 flex items-center justify-center bg-surface-950 text-xs text-surface-500">
+            Audio unavailable
+          </div>
+        </div>
+
+        <!-- Document -->
         <a
           v-else
           :href="mediaUrl(post)"
@@ -214,22 +268,11 @@ function onImgError(e: Event) {
   </article>
 
   <!-- Image lightbox -->
-  <div
-    v-if="lightbox"
-    class="fixed inset-0 z-50 grid place-items-center bg-black/85 p-4 backdrop-blur-sm"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Image preview"
-    @click.self="lightbox = null"
-  >
-    <img :src="lightbox" alt="" class="max-h-[90vh] max-w-full rounded-lg shadow-2xl" />
-    <button
-      type="button"
-      class="absolute end-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-surface-900/80 text-surface-200 hover:bg-surface-800"
-      aria-label="Close preview"
-      @click="lightbox = null"
-    >
-      <Icon name="close" :size="22" />
-    </button>
-  </div>
+  <MediaLightbox
+    v-model:open="lightboxOpen"
+    :items="lightboxItems"
+    :index="lightboxIndex"
+    @update:open="closeLightbox"
+    @error="onLightboxError"
+  />
 </template>
