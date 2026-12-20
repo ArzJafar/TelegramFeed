@@ -15,6 +15,7 @@ from sqlalchemy import or_, select, update
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
+from app.core.logging import setup_logging
 from app.models.channel import Channel
 from app.models.sync_job import SyncJob
 from app.services.media_backfill_service import MediaBackfillService
@@ -166,15 +167,60 @@ async def _run_job(job: SyncJob) -> None:
                 if recovered:
                     logger.info("Recovered %s stale backfill lease(s)", recovered)
                 processed = 0
+                downloaded = 0
+                failed = 0
+                unavailable = 0
+                retried = 0
                 max_per_run = 25
                 while processed < max_per_run:
                     job_claim = await backfill_service.claim_due_job()
                     if job_claim is None:
                         break
-                    await backfill_service.process_job(job_claim)
+                    logger.info(
+                        "Media backfill job claimed: id=%s channel_id=%s message_id=%s attempt=%s",
+                        job_claim.id,
+                        job_claim.channel_id,
+                        job_claim.post_message_id,
+                        job_claim.attempts,
+                    )
+                    final_state = await backfill_service.process_job(job_claim)
                     processed += 1
-                result.status = "ok"
-                result.error = None
+                    if final_state == "downloaded":
+                        downloaded += 1
+                    elif final_state == "failed":
+                        failed += 1
+                    elif final_state == "unavailable":
+                        unavailable += 1
+                    elif final_state == "retry_scheduled":
+                        retried += 1
+                logger.info(
+                    "Media backfill batch complete: claimed=%s downloaded=%s failed=%s unavailable=%s retried=%s",
+                    processed,
+                    downloaded,
+                    failed,
+                    unavailable,
+                    retried,
+                )
+
+                # Reschedule instead of marking done when more work remains.
+                # This ensures pending/retryable jobs keep getting processed
+                # across multiple SyncJob runs until the queue is drained.
+                still_pending = await backfill_service.has_pending_jobs()
+                if still_pending:
+                    result.status = "pending"
+                    result.error = None
+                    result.finished_at = None
+                    result.lease_until = None
+                    result.lease_owner = None
+                    result.run_after = now + timedelta(seconds=1)
+                    logger.info(
+                        "Media backfill SyncJob %s rescheduled: %s pending job(s) remain",
+                        job.id,
+                        processed,
+                    )
+                else:
+                    result.status = "ok"
+                    result.error = None
             elif job.mode == "reconcile" or job.channel_id is None:
                 stats = await sync_service.reconcile_all(
                     limit_per_channel=settings.sync_history_limit
@@ -234,6 +280,7 @@ async def _run_job(job: SyncJob) -> None:
 
 
 async def worker_loop() -> None:
+    setup_logging(level="INFO")
     logger.info(
         "TelegramFeed worker started; interval=%ss lease=%ss backfill_discovery_interval=%ss",
         settings.sync_interval_seconds,
@@ -289,6 +336,25 @@ async def worker_loop() -> None:
                             await sync_service.request_sync(
                                 None, mode="media_backfill"
                             )
+
+                # Ensure a media_backfill SyncJob exists whenever there are
+                # pending/retryable backfill jobs but no SyncJob is queued or running.
+                # This covers installations where discovery ran (e.g. API startup)
+                # but no SyncJob was created, plus restarts where the previous
+                # SyncJob finished without draining the queue.
+                if await backfill_service.has_pending_jobs():
+                    existing = await session.execute(
+                        select(SyncJob).where(
+                            SyncJob.mode == "media_backfill",
+                            SyncJob.status.in_(["pending", "running"]),
+                        ).limit(1)
+                    )
+                    if existing.scalar_one_or_none() is None:
+                        sync_service = SyncService(session)
+                        await sync_service.request_sync(None, mode="media_backfill")
+                        logger.info(
+                            "Scheduled media_backfill SyncJob for pending job(s)"
+                        )
 
                 enqueued = await _enqueue_auto_sync(session, now)
                 await _maybe_enqueue_reconcile(session, now, state)
