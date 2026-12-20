@@ -299,9 +299,7 @@ async def worker_loop() -> None:
                 backfill_service = MediaBackfillService(session)
                 backfill_recovered = await backfill_service.recover_stale_leases()
                 if backfill_recovered:
-                    logger.info(
-                        "Recovered %s stale media backfill lease(s)", backfill_recovered
-                    )
+                    logger.info("Recovered %s stale media backfill lease(s)", backfill_recovered)
 
                 now = datetime.now(timezone.utc)
 
@@ -321,21 +319,19 @@ async def worker_loop() -> None:
                     created = await backfill_service.auto_discover()
                     state["last_backfill_discovery"] = now.isoformat()
                     if created:
-                        logger.info(
-                            "Auto-discovered %d media backfill job(s)", created
-                        )
+                        logger.info("Auto-discovered %d media backfill job(s)", created)
                         # Ensure the worker picks up the new jobs.
                         sync_service = SyncService(session)
                         existing = await session.execute(
-                            select(SyncJob).where(
+                            select(SyncJob)
+                            .where(
                                 SyncJob.mode == "media_backfill",
                                 SyncJob.status.in_(["pending", "running"]),
-                            ).limit(1)
+                            )
+                            .limit(1)
                         )
                         if existing.scalar_one_or_none() is None:
-                            await sync_service.request_sync(
-                                None, mode="media_backfill"
-                            )
+                            await sync_service.request_sync(None, mode="media_backfill")
 
                 # Ensure a media_backfill SyncJob exists whenever there are
                 # pending/retryable backfill jobs but no SyncJob is queued or running.
@@ -344,17 +340,17 @@ async def worker_loop() -> None:
                 # SyncJob finished without draining the queue.
                 if await backfill_service.has_pending_jobs():
                     existing = await session.execute(
-                        select(SyncJob).where(
+                        select(SyncJob)
+                        .where(
                             SyncJob.mode == "media_backfill",
                             SyncJob.status.in_(["pending", "running"]),
-                        ).limit(1)
+                        )
+                        .limit(1)
                     )
                     if existing.scalar_one_or_none() is None:
                         sync_service = SyncService(session)
                         await sync_service.request_sync(None, mode="media_backfill")
-                        logger.info(
-                            "Scheduled media_backfill SyncJob for pending job(s)"
-                        )
+                        logger.info("Scheduled media_backfill SyncJob for pending job(s)")
 
                 enqueued = await _enqueue_auto_sync(session, now)
                 await _maybe_enqueue_reconcile(session, now, state)

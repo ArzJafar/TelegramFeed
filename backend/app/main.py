@@ -49,7 +49,9 @@ async def lifespan(app: FastAPI):
             # jobs, and does not reset sync cursors or re-sync channels.
             await MediaBackfillService(session).auto_discover()
     except Exception as exc:
-        logger.warning("Settings seed / media backfill discovery skipped (database unavailable): %s", exc)
+        logger.warning(
+            "Settings seed / media backfill discovery skipped (database unavailable): %s", exc
+        )
     yield
     logger.info("TelegramFeed API shutting down")
 

@@ -92,10 +92,12 @@ async def trigger_media_backfill(
     # Enqueue a worker job to process the discovered backfill jobs.
     sync_service = SyncService(session)
     existing = await session.execute(
-        select(SyncJob).where(
+        select(SyncJob)
+        .where(
             SyncJob.mode == "media_backfill",
             SyncJob.status.in_(["pending", "running"]),
-        ).limit(1)
+        )
+        .limit(1)
     )
     if existing.scalar_one_or_none() is None:
         await sync_service.request_sync(None, mode="media_backfill")

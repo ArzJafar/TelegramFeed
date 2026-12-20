@@ -82,9 +82,7 @@ class MediaBackfillService:
         row = result.scalar_one_or_none()
         return row.value if row else None
 
-    async def _set_marker(
-        self, key: str, value: str, description: Optional[str] = None
-    ) -> None:
+    async def _set_marker(self, key: str, value: str, description: Optional[str] = None) -> None:
         result = await self.session.execute(
             select(ApplicationSetting).where(ApplicationSetting.key == key)
         )
@@ -110,10 +108,12 @@ class MediaBackfillService:
         Idempotent: existing jobs for the same (channel_id, post_message_id)
         are not duplicated. Returns the number of newly created jobs.
         """
-        existing_job = exists().where(and_(
-            MediaBackfillJob.channel_id == Post.channel_id,
-            MediaBackfillJob.post_message_id == Post.message_id,
-        ))
+        existing_job = exists().where(
+            and_(
+                MediaBackfillJob.channel_id == Post.channel_id,
+                MediaBackfillJob.post_message_id == Post.message_id,
+            )
+        )
         query = (
             select(Post.channel_id, Post.message_id)
             .where(Post.media_type.is_not(None))
@@ -167,7 +167,9 @@ class MediaBackfillService:
                 due = True
 
         if not due:
-            logger.debug("Media backfill auto-discovery not yet due (interval=%ss)", interval_seconds)
+            logger.debug(
+                "Media backfill auto-discovery not yet due (interval=%ss)", interval_seconds
+            )
             return 0
 
         logger.info("Media backfill auto-discovery started")
@@ -323,9 +325,7 @@ class MediaBackfillService:
                 job.post_message_id,
                 wait,
             )
-            await self._mark_retry(
-                job, f"FloodWait: retry after {wait}s", run_after=flood_until
-            )
+            await self._mark_retry(job, f"FloodWait: retry after {wait}s", run_after=flood_until)
             return STATE_RETRY_SCHEDULED
         except telethon_errors.MessageNotModifiedError:
             await self._mark_terminal(job, STATE_UNAVAILABLE, "message not modified")
@@ -370,17 +370,13 @@ class MediaBackfillService:
             return STATE_UNAVAILABLE
 
         if msg.media is None:
-            await self._mark_terminal(
-                job, STATE_UNAVAILABLE, "Telegram message has no media"
-            )
+            await self._mark_terminal(job, STATE_UNAVAILABLE, "Telegram message has no media")
             return STATE_UNAVAILABLE
 
         # Normalize media metadata from the live message.
         media_info = _extract_media(msg)
         if not media_info or not media_info.get("file_id"):
-            await self._mark_terminal(
-                job, STATE_UNAVAILABLE, "no media metadata extracted"
-            )
+            await self._mark_terminal(job, STATE_UNAVAILABLE, "no media metadata extracted")
             return STATE_UNAVAILABLE
 
         media_type = media_info.get("media_type")
@@ -460,9 +456,7 @@ class MediaBackfillService:
 
     async def _get_media_by_file_id(self, file_id: str) -> Optional[Media]:
         """Look up a Media record by its Telegram file_id (unique), not by PK."""
-        result = await self.session.execute(
-            select(Media).where(Media.file_id == file_id)
-        )
+        result = await self.session.execute(select(Media).where(Media.file_id == file_id))
         return result.scalar_one_or_none()
 
     # ------------------------------------------------------------------
@@ -505,9 +499,7 @@ class MediaBackfillService:
         job.error = error[:1000]
         job.finished_at = now
 
-    async def _mark_retry(
-        self, job: MediaBackfillJob, error: str, run_after: datetime
-    ) -> None:
+    async def _mark_retry(self, job: MediaBackfillJob, error: str, run_after: datetime) -> None:
         await self.session.execute(
             update(MediaBackfillJob)
             .where(MediaBackfillJob.id == job.id)
@@ -531,8 +523,9 @@ class MediaBackfillService:
     async def get_stats(self) -> dict:
         """Return aggregate backfill statistics by state."""
         result = await self.session.execute(
-            select(MediaBackfillJob.status, func.count(MediaBackfillJob.id))
-            .group_by(MediaBackfillJob.status)
+            select(MediaBackfillJob.status, func.count(MediaBackfillJob.id)).group_by(
+                MediaBackfillJob.status
+            )
         )
         counts = {row[0]: row[1] for row in result.all()}
         total = sum(counts.values())
@@ -549,8 +542,6 @@ class MediaBackfillService:
 
     async def get_recent_jobs(self, limit: int = 50) -> list:
         result = await self.session.execute(
-            select(MediaBackfillJob)
-            .order_by(MediaBackfillJob.created_at.desc())
-            .limit(limit)
+            select(MediaBackfillJob).order_by(MediaBackfillJob.created_at.desc()).limit(limit)
         )
         return result.scalars().all()

@@ -230,9 +230,7 @@ class SyncService:
 
     async def _get_media_by_file_id(self, file_id: str) -> Optional[Media]:
         """Look up a Media record by its Telegram file_id (unique), not by PK."""
-        result = await self.session.execute(
-            select(Media).where(Media.file_id == file_id)
-        )
+        result = await self.session.execute(select(Media).where(Media.file_id == file_id))
         return result.scalar_one_or_none()
 
     async def _ensure_media_file(
