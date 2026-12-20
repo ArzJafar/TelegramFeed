@@ -1,5 +1,6 @@
 """Media endpoints: secure media delivery and historical media backfill."""
 
+import logging
 import mimetypes
 from pathlib import Path
 
@@ -17,6 +18,11 @@ from app.services.media_backfill_service import MediaBackfillService
 from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/media", tags=["media"])
+logger = logging.getLogger("telegramfeed.media")
+
+# MIME types that must never be rendered inline in the browser (execution risk).
+# They are served as a download attachment so they cannot execute in-page.
+DANGEROUS_INLINE_MIMES = {"image/svg+xml", "text/html"}
 
 
 def _resolve_safe_path(root: Path, relative: str) -> Path:
@@ -58,10 +64,13 @@ async def get_media(
         )
 
     mime = media.mime_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    # Serve dangerous types as a download attachment so they cannot execute
+    # in the browser (HTML/SVG execution risk).
+    disposition = "attachment" if mime in DANGEROUS_INLINE_MIMES else "inline"
     return FileResponse(
         path=path,
         media_type=mime,
-        content_disposition_type="inline",
+        content_disposition_type=disposition,
         filename=media.original_name or path.name,
     )
 
@@ -91,6 +100,11 @@ async def trigger_media_backfill(
     if existing.scalar_one_or_none() is None:
         await sync_service.request_sync(None, mode="media_backfill")
 
+    logger.info(
+        "Manual media backfill triggered by user %s: %d new job(s)",
+        getattr(current_user, "id", None),
+        created,
+    )
     return {
         "status": "queued",
         "new_jobs": created,

@@ -3,6 +3,7 @@ import { computed, ref } from "vue"
 import { useFeedStore } from "@/stores/feed"
 import { useToast } from "@/composables/useToast"
 import { formatNumber } from "@/utils/format"
+import MediaRecoveryStatus from "@/components/MediaRecoveryStatus.vue"
 
 const feed = useFeedStore()
 const { show } = useToast()
@@ -81,5 +82,7 @@ async function markPage() {
       </div>
       <p class="digest-note">این صفحه را خوانده می‌کند.</p>
     </div>
+
+    <MediaRecoveryStatus />
   </aside>
 </template>

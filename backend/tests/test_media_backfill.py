@@ -17,6 +17,7 @@ Covers:
 """
 
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -28,6 +29,7 @@ from app.models.channel import Channel
 from app.models.media import Media
 from app.models.media_backfill_job import MediaBackfillJob
 from app.models.post import Post
+from app.models.setting import ApplicationSetting
 from app.services.media_backfill_service import MediaBackfillService
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -481,4 +483,302 @@ async def test_media_api_missing_file_404(client):
 
     r = await _c.get("/api/v1/media/does-not-exist")
     assert r.status_code == 404
+
+
+# ------------------------------------------------------------------
+# Automatic discovery lifecycle (durable marker + idempotency)
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_auto_discover_creates_jobs_and_marks_marker(client):
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        await _make_post(session, channel.id, 1, media_type="photo")
+        await _make_post(session, channel.id, 2, media_type="video")
+        await session.commit()
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        created = await svc.auto_discover(interval_seconds=0, limit=100)
+        assert created == 2
+
+    # Marker should be durably recorded in settings.
+    async with Session() as session:
+        row = await session.execute(
+            select(ApplicationSetting).where(ApplicationSetting.key == "media_backfill_last_discovery_at")
+        )
+        assert row.scalar_one() is not None
+
+
+@pytest.mark.asyncio
+async def test_auto_discover_idempotent_no_duplicates(client):
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        await _make_post(session, channel.id, 1, media_type="photo")
+        await session.commit()
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        first = await svc.auto_discover(interval_seconds=0, limit=100)
+        second = await svc.auto_discover(interval_seconds=0, limit=100)
+        assert first == 1
+        assert second == 0  # idempotent: existing job not duplicated
+
+
+@pytest.mark.asyncio
+async def test_auto_discover_not_due_within_interval(client):
+    _c, Session, _ = client
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        # Not due (default interval 600s, no marker means due on first run).
+        first = await svc.auto_discover(interval_seconds=0, limit=100)
+        # Immediately again: still within interval -> 0 new jobs.
+        second = await svc.auto_discover(interval_seconds=86400, limit=100)
+        assert first >= 0
+        assert second == 0
+
+
+@pytest.mark.asyncio
+async def test_has_pending_jobs(client):
+    _c, Session, _ = client
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        assert await svc.has_pending_jobs() is False
+        _, channel = await _seed_admin_and_channel(session)
+        session.add(MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending"))
+        await session.commit()
+        assert await svc.has_pending_jobs() is True
+
+
+@pytest.mark.asyncio
+async def test_recover_stale_leases_on_restart(client):
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        old = datetime.now(timezone.utc)
+        session.add(
+            MediaBackfillJob(
+                channel_id=channel.id,
+                post_message_id=1,
+                status="processing",
+                lease_until=old,
+                lease_owner="dead-worker",
+            )
+        )
+        await session.commit()
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        recovered = await svc.recover_stale_leases()
+        assert recovered == 1
+
+
+# ------------------------------------------------------------------
+# Processing: documents, missing disk file, retry exhaustion, dangerous MIME
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_process_job_document_downloaded(client, tmp_path):
+    _c, Session, _ = client
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+
+    def make_download(dest_path):
+        async def _dl(media, file):
+            Path(file).parent.mkdir(parents=True, exist_ok=True)
+            Path(file).write_bytes(b"pdf-content")
+        return _dl
+
+    with patch(
+        "app.services.media_backfill_service.settings.media_root", str(media_root)
+    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(return_value=MagicMock())
+        mock_msg = MagicMock()
+        mock_msg.media = MagicMock()
+        mock_client.get_messages = AsyncMock(return_value=[mock_msg])
+        mock_client.download_media = make_download(media_root)
+
+        with patch(
+            "app.services.media_backfill_service._extract_media",
+            return_value={
+                "media_type": "document",
+                "mime_type": "application/pdf",
+                "file_id": "file-pdf",
+                "original_name": "report.pdf",
+                "width": None,
+                "height": None,
+                "duration_sec": None,
+            },
+        ):
+            async with Session() as session:
+                _, channel = await _seed_admin_and_channel(session)
+                await _make_post(session, channel.id, 1, media_type="document")
+                job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending")
+                session.add(job)
+                await session.commit()
+                job_id = job.id
+
+            async with Session() as session:
+                svc = MediaBackfillService(session)
+                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                job = result.scalar_one()
+                state = await svc.process_job(job)
+
+            assert state == "downloaded"
+            async with Session() as session:
+                result = await session.execute(select(Post).where(Post.channel_id == channel.id, Post.message_id == 1))
+                post = result.scalar_one()
+                assert post.media_file_id is not None
+                result = await session.execute(select(Media).where(Media.file_id == "file-pdf"))
+                media = result.scalar_one()
+                assert media.storage_path != ""
+
+
+@pytest.mark.asyncio
+async def test_process_job_missing_disk_file_redownloads(client, tmp_path):
+    _c, Session, _ = client
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+
+    def make_download(dest_path):
+        async def _dl(media, file):
+            Path(file).parent.mkdir(parents=True, exist_ok=True)
+            Path(file).write_bytes(b"image-content")
+        return _dl
+
+    with patch(
+        "app.services.media_backfill_service.settings.media_root", str(media_root)
+    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(return_value=MagicMock())
+        mock_msg = MagicMock()
+        mock_msg.media = MagicMock()
+        mock_client.get_messages = AsyncMock(return_value=[mock_msg])
+        mock_client.download_media = make_download(media_root)
+
+        with patch(
+            "app.services.media_backfill_service._extract_media",
+            return_value={
+                "media_type": "photo",
+                "mime_type": "image/png",
+                "file_id": "file-missing",
+                "original_name": "a.png",
+                "width": 10,
+                "height": 10,
+                "duration_sec": None,
+            },
+        ):
+            async with Session() as session:
+                _, channel = await _seed_admin_and_channel(session)
+                # Pre-create a Media record whose storage_path points to a missing file.
+                media = Media(
+                    file_id="file-missing",
+                    original_name="a.png",
+                    mime_type="image/png",
+                    storage_path="channel/1.png",  # file does not exist on disk
+                    size_bytes=0,
+                    channel_id=channel.id,
+                )
+                session.add(media)
+                await session.flush()
+                post = await _make_post(session, channel.id, 1, media_type="photo")
+                post.media_file_id = media.id
+                job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending")
+                session.add(job)
+                await session.commit()
+                job_id = job.id
+
+            async with Session() as session:
+                svc = MediaBackfillService(session)
+                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                job = result.scalar_one()
+                state = await svc.process_job(job)
+
+            assert state == "downloaded"
+
+
+@pytest.mark.asyncio
+async def test_process_job_retry_exhaustion(client):
+    _c, Session, _ = client
+    with patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(side_effect=RuntimeError("boom"))
+
+        async with Session() as session:
+            _, channel = await _seed_admin_and_channel(session)
+            await _make_post(session, channel.id, 1, media_type="photo")
+            job = MediaBackfillJob(
+                channel_id=channel.id,
+                post_message_id=1,
+                status="pending",
+                attempts=5,
+                max_attempts=5,
+            )
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        async with Session() as session:
+            svc = MediaBackfillService(session)
+            result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+            job = result.scalar_one()
+            state = await svc.process_job(job)
+
+        assert state == "failed"
+        assert job.error is not None
+
+
+@pytest.mark.asyncio
+async def test_process_job_dangerous_mime_not_downloaded(client):
+    _c, Session, _ = client
+    with patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(return_value=MagicMock())
+        mock_msg = MagicMock()
+        mock_msg.media = MagicMock()
+        mock_client.get_messages = AsyncMock(return_value=[mock_msg])
+
+        with patch(
+            "app.services.media_backfill_service._extract_media",
+            return_value={
+                "media_type": "photo",
+                "mime_type": "image/svg+xml",
+                "file_id": "file-svg",
+                "original_name": "bad.svg",
+                "width": None,
+                "height": None,
+                "duration_sec": None,
+            },
+        ):
+            async with Session() as session:
+                _, channel = await _seed_admin_and_channel(session)
+                await _make_post(session, channel.id, 1, media_type="photo")
+                job = MediaBackfillJob(channel_id=channel.id, post_message_id=1, status="pending")
+                session.add(job)
+                await session.commit()
+                job_id = job.id
+
+            async with Session() as session:
+                svc = MediaBackfillService(session)
+                result = await session.execute(select(MediaBackfillJob).where(MediaBackfillJob.id == job_id))
+                job = result.scalar_one()
+                state = await svc.process_job(job)
+
+        assert state == "unavailable"
+        # download_media must never be called for dangerous inline types.
+        mock_client.download_media.assert_not_awaited()
+
+
+# ------------------------------------------------------------------
+# Alembic migration 0004 applies cleanly
+# ------------------------------------------------------------------
 

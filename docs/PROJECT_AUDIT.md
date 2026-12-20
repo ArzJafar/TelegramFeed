@@ -266,16 +266,26 @@ not only a DTO/URL/rendering issue. The API correctly returns `media_type` with 
 **Impact:** feed items show media metadata but no media; the old `MessageCard` shows a placeholder
 rather than the image/video.
 
-**Phase 2 resolution (2026-12-20):** implemented a resumable historical media backfill (ADR-0001)
-via `app/services/media_backfill_service.py` + migration `0004_media_backfill`. The backfill
-discovers posts with `media_type IS NOT NULL AND media_file_id IS NULL`, downloads media through the
-existing Telethon integration, links it to the post, and records per-job state
+**Phase 2 resolution (2026-12-20):** historical media recovery is now **automatic and resumable** (ADR-0001).
+`app/services/media_backfill_service.py` + migration `0004_media_backfill` discover posts with
+`media_type IS NOT NULL AND media_file_id IS NULL`, download media through the existing Telethon
+integration, link it to the post, and record per-job state
 (`pending`/`processing`/`downloaded`/`failed`/`unavailable`/`retry_scheduled`) with lease-based
 concurrency control and bounded retries. Channel sync cursors are never reset and no destructive
-resync is performed. API: `POST /api/v1/media/backfill`, `GET /api/v1/media/backfill/status`,
+resync is performed.
+
+Discovery is automatic: the API runs `auto_discover()` on startup (lifespan) and the worker runs
+bounded auto-discovery every 10 minutes, governed by durable settings markers
+(`media_backfill_last_discovery_at`, `media_backfill_discovery_version`) so existing installations
+with migration 0004 already applied recover media without a manual trigger or a re-run migration.
+Discovery is idempotent (no duplicate jobs) and bounded (limit 200, skipped when jobs are pending).
+The worker recovers stale leases on restart and enqueues a `media_backfill` SyncJob when work exists.
+
+API: `POST /api/v1/media/backfill`, `GET /api/v1/media/backfill/status`,
 `GET /api/v1/media/backfill/jobs`. The worker processes `media_backfill` jobs and recovers stale
-leases on restart. Covered by 13 new backend tests (all pass). Media rendering (lightbox, video,
-audio, documents) is implemented in `MessageCard.vue` and `MediaLightbox.vue`.
+leases on restart. Covered by 22 new backend tests (all pass). Media rendering (lightbox, video,
+audio, documents) plus a recovery status card are implemented in `MessageCard.vue`,
+`MediaLightbox.vue`, and `MediaRecoveryStatus.vue`.
 
 ## 8. Multi-User Architecture Gaps
 

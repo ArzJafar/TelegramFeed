@@ -28,6 +28,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
+from app.services.media_backfill_service import MediaBackfillService
 from app.services.setting_service import SettingService
 
 settings = get_settings()
@@ -43,8 +44,12 @@ async def lifespan(app: FastAPI):
     try:
         async with SessionLocal() as session:
             await SettingService(session).seed_defaults()
+            # Automatically discover historical posts missing media links.
+            # Idempotent and bounded: never blocks startup, never duplicates
+            # jobs, and does not reset sync cursors or re-sync channels.
+            await MediaBackfillService(session).auto_discover()
     except Exception as exc:
-        logger.warning("Settings seed skipped (database unavailable): %s", exc)
+        logger.warning("Settings seed / media backfill discovery skipped (database unavailable): %s", exc)
     yield
     logger.info("TelegramFeed API shutting down")
 

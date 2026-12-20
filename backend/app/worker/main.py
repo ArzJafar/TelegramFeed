@@ -18,6 +18,7 @@ from app.core.db import SessionLocal
 from app.models.channel import Channel
 from app.models.sync_job import SyncJob
 from app.services.media_backfill_service import MediaBackfillService
+from app.services.sync_service import SyncService
 from app.telegram.sync import SyncService as TelegramSyncService
 
 settings = get_settings()
@@ -26,6 +27,7 @@ logger = logging.getLogger("telegramfeed.worker")
 LEASE_SECONDS = 600  # job lease length
 BACKOFF_BASE_SECONDS = 5
 RECONCILE_EVERY_SECONDS = 60 * 60  # periodic full reconcile
+BACKFILL_DISCOVERY_INTERVAL_SECONDS = 10 * 60  # bounded media backfill discovery
 
 
 def _backoff_seconds(attempts: int) -> int:
@@ -233,19 +235,63 @@ async def _run_job(job: SyncJob) -> None:
 
 async def worker_loop() -> None:
     logger.info(
-        "TelegramFeed worker started; interval=%ss lease=%ss",
+        "TelegramFeed worker started; interval=%ss lease=%ss backfill_discovery_interval=%ss",
         settings.sync_interval_seconds,
         LEASE_SECONDS,
+        BACKFILL_DISCOVERY_INTERVAL_SECONDS,
     )
-    state = {"last_reconcile": None}
+    state = {"last_reconcile": None, "last_backfill_discovery": None}
     while True:
         try:
             async with SessionLocal() as session:
+                # Recover stale leases after restarts / crashes (cheap, idempotent).
                 recovered = await _recover_stale_leases(session)
                 if recovered:
                     logger.info("Recovered %s stale lease(s)", recovered)
-                enqueued = await _enqueue_auto_sync(session, datetime.now(timezone.utc))
-                await _maybe_enqueue_reconcile(session, datetime.now(timezone.utc), state)
+
+                backfill_service = MediaBackfillService(session)
+                backfill_recovered = await backfill_service.recover_stale_leases()
+                if backfill_recovered:
+                    logger.info(
+                        "Recovered %s stale media backfill lease(s)", backfill_recovered
+                    )
+
+                now = datetime.now(timezone.utc)
+
+                # Periodic, bounded discovery of historical posts missing media.
+                # Only runs when no backfill job is already pending/processing so
+                # we never enqueue duplicate work or scan the whole DB each cycle.
+                last = state.get("last_backfill_discovery")
+                due = True
+                if last:
+                    try:
+                        due = (
+                            now - datetime.fromisoformat(last)
+                        ).total_seconds() >= BACKFILL_DISCOVERY_INTERVAL_SECONDS
+                    except ValueError:
+                        due = True
+                if due and not await backfill_service.has_pending_jobs():
+                    created = await backfill_service.auto_discover()
+                    state["last_backfill_discovery"] = now.isoformat()
+                    if created:
+                        logger.info(
+                            "Auto-discovered %d media backfill job(s)", created
+                        )
+                        # Ensure the worker picks up the new jobs.
+                        sync_service = SyncService(session)
+                        existing = await session.execute(
+                            select(SyncJob).where(
+                                SyncJob.mode == "media_backfill",
+                                SyncJob.status.in_(["pending", "running"]),
+                            ).limit(1)
+                        )
+                        if existing.scalar_one_or_none() is None:
+                            await sync_service.request_sync(
+                                None, mode="media_backfill"
+                            )
+
+                enqueued = await _enqueue_auto_sync(session, now)
+                await _maybe_enqueue_reconcile(session, now, state)
 
                 job = await _claim_due_job(session)
                 if job is not None:

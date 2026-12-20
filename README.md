@@ -96,9 +96,13 @@ Implemented features (verified against the source code):
 - **Message search** — full-text search over normalized content (including Persian), with pagination
   and filters (channel, category, date range, read/unread, bookmarked).
 - **Media support** — media files are downloaded and stored locally; served with validated MIME types
-  and path-traversal protection; size limits enforced. A resumable historical media backfill recovers
-  media for posts that were synchronized before media linking existed (`POST /api/v1/media/backfill`,
-  `GET /api/v1/media/backfill/status`, `GET /api/v1/media/backfill/jobs`).
+  and path-traversal protection; size limits enforced. Historical media recovery is **automatic and
+  resumable**: on startup and periodically, the API/worker discover posts that have `media_type` but
+  no `media_file_id`, enqueue backfill jobs, download the original media via the existing Telethon
+  session, store it under the media root, and link it to the post — without resetting sync cursors or
+  re-syncing channels. Progress is visible via `GET /api/v1/media/backfill/status`, `GET
+  /api/v1/media/backfill/jobs`, and a recovery status card in the feed shell (`POST
+  /api/v1/media/backfill` remains available for manual admin-triggered recovery).
 - **Bookmarks** — bookmark and unbookmark individual posts.
 - **Read/unread state** — mark posts as read or unread; persisted per user.
 - **Telegram authentication** — web-based Setup Wizard (API ID/Hash, phone, verification code,

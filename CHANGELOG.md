@@ -11,15 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 #### Media retrieval & historical recovery (ADR-0001)
 - Added `app/models/media_backfill_job.py` and migration `0004_media_backfill`: `media_backfill_jobs` table with states `pending`, `processing`, `downloaded`, `failed`, `unavailable`, `retry_scheduled`, plus lease/concurrency control.
-- Added `app/services/media_backfill_service.py`: resumable, idempotent, lease-aware backfill that discovers posts with `media_type` but no `media_file_id`, downloads media via the existing Telethon integration, links it to the post, and records success/failure/retry.
-- Hardened `app/telegram/sync.py` update path to (re)link media on existing posts and record errors instead of swallowing them.
-- Worker (`app/worker/main.py`) handles `media_backfill` jobs: claims due jobs, recovers stale leases, processes up to 25 jobs per run.
-- API: `POST /api/v1/media/backfill` (discover + enqueue), `GET /api/v1/media/backfill/status` (stats by state), `GET /api/v1/media/backfill/jobs` (recent jobs).
+- Added `app/services/media_backfill_service.py`: resumable, idempotent, lease-aware backfill with **automatic discovery** governed by a durable settings marker (`media_backfill_last_discovery_at`, `media_backfill_discovery_version`). Runs on API startup and periodically in the worker (bounded, idempotent, no duplicate jobs, no full-DB scan per cycle). Dedupes media by Telegram `file_id`, handles documents, re-downloads files missing from disk, and never downloads unsafe inline types (HTML/SVG).
+- Hardened `app/telegram/sync.py` update path to (re)link media on existing posts and record errors instead of swallowing them; fixed media lookup by Telegram `file_id` (was incorrectly using the int PK).
+- Worker (`app/worker/main.py`): handles `media_backfill` jobs, recovers stale backfill + sync leases on restart, runs bounded auto-discovery periodically, and enqueues a `media_backfill` SyncJob when pending jobs exist.
+- API: `POST /api/v1/media/backfill` (discover + enqueue), `GET /api/v1/media/backfill/status` (stats by state), `GET /api/v1/media/backfill/jobs` (recent jobs). Media served only to authenticated users; HTML/SVG served as `attachment` (never inline).
 - Retry policy distinguishes FloodWait (deferred), temporary network failures (bounded exponential backoff), and permanent failures (message unavailable, unsupported MIME, size limit, missing metadata — no infinite retry).
 
 #### Media rendering
 - `frontend/src/components/MessageCard.vue`: image (click-to-expand lightbox), video (native player, poster/metadata preload), audio/voice (native player with duration), documents (safe download link, no inline embedding of dangerous formats), read/unread badge, bookmark toggle, open-in-Telegram.
 - `frontend/src/components/MediaLightbox.vue`: full-size image viewer with prev/next navigation, keyboard (Escape/arrows), close, loading and error states, accessible labels.
+- `frontend/src/components/MediaRecoveryStatus.vue`: compact recovery status card (pending/processing/downloaded/failed/retryable counts + last activity) added to `DigestPanel`, using the existing RTL/dark-light design system.
+- `frontend/src/stores/mediaRecovery.ts` + API client methods for backfill status/jobs/trigger.
 - Loading, empty, and error states for media (missing, download-failed, unavailable).
 - RTL/LTR, dark/light theme, responsive media presentation preserved from Phase 1.
 
@@ -28,8 +30,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Path-traversal prevention (`_resolve_safe_path`), MIME validation, size limits, `Content-Disposition: inline`, safe filenames; no absolute filesystem paths exposed; no arbitrary file-serving endpoint; HTML/SVG not auto-executed.
 
 #### Tests
-- Backend: 13 new tests in `tests/test_media_backfill.py` covering discovery/idempotency, claiming with lease, stale-lease recovery, download success/failure, FloodWait retry, unavailable messages, stats, sync insert/update media linking, media API auth (401/404). Full suite: 59 passed, 4 skipped.
-- Frontend: MessageCard (image/video/audio/document/read/bookmark) and MediaLightbox (hide/show, counter, navigation, error) tests; 17 total, all pass.
+- Backend: 22 new tests in `tests/test_media_backfill.py` covering automatic discovery/idempotency, durable marker, claiming with lease, stale-lease recovery, download success/failure, FloodWait retry, unavailable messages, retry exhaustion, missing disk file re-download, dangerous MIME rejection, document download, sync insert/update media linking, media API auth (401/404). Full suite: 68 passed, 4 skipped.
+- Frontend: MessageCard (image/video/audio/document/read/bookmark), MediaLightbox (hide/show, counter, navigation, error), and MediaRecoveryStatus (badges, last activity, loading, error) tests; 21 total, all pass.
 - `vue-tsc --noEmit`, ESLint (0 errors), and `npm run build` pass.
 
 ### Phase 1 — UI/UX redesign (2026-12-20)

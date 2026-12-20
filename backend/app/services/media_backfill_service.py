@@ -10,6 +10,8 @@ Key guarantees:
 - DB transactions are never held open during Telegram downloads.
 - Idempotent: a job already processed (downloaded/unavailable) is skipped.
 - Distinguishes temporary vs permanent failures for retry policy.
+- Automatic, bounded discovery via a durable settings marker (runs on startup
+  and periodically in the worker; never scans the whole DB every cycle).
 """
 
 import logging
@@ -18,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from telethon import errors as telethon_errors
 
@@ -27,11 +29,12 @@ from app.models.channel import Channel
 from app.models.media import Media
 from app.models.media_backfill_job import MediaBackfillJob
 from app.models.post import Post
+from app.models.setting import ApplicationSetting
 from app.telegram.client import telegram_client
 from app.telegram.message_normalizer import _extract_media
 
 settings = get_settings()
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("telegramfeed.media_backfill")
 
 # Backfill job lease length (seconds). A worker must finish a job within this
 # window or another worker can reclaim it after expiry.
@@ -48,13 +51,52 @@ STATE_FAILED = "failed"
 STATE_UNAVAILABLE = "unavailable"
 STATE_RETRY_SCHEDULED = "retry_scheduled"
 
-# MIME prefixes we are willing to download.
-DOWNLOADABLE_MIME_PREFIXES = ("image/", "video/", "audio/")
+# MIME prefixes we are willing to download and store.
+DOWNLOADABLE_MIME_PREFIXES = ("image/", "video/", "audio/", "application/")
+
+# MIME types that must never be rendered inline in the browser (execution risk).
+# They are still stored and linked, but served as a download attachment.
+DANGEROUS_INLINE_MIMES = {"image/svg+xml", "text/html"}
+
+# Durable settings keys used to mark that automatic discovery has run.
+MARKER_LAST_DISCOVERY_AT = "media_backfill_last_discovery_at"
+MARKER_DISCOVERY_VERSION = "media_backfill_discovery_version"
+
+# How often the worker re-runs discovery (seconds). Bounded so we never scan
+# the whole DB on every polling cycle.
+DISCOVERY_INTERVAL_SECONDS = 600
 
 
 class MediaBackfillService:
     def __init__(self, session: AsyncSession):
         self.session = session
+
+    # ------------------------------------------------------------------
+    # Durable discovery marker (settings table)
+    # ------------------------------------------------------------------
+
+    async def _get_marker(self, key: str) -> Optional[str]:
+        result = await self.session.execute(
+            select(ApplicationSetting).where(ApplicationSetting.key == key)
+        )
+        row = result.scalar_one_or_none()
+        return row.value if row else None
+
+    async def _set_marker(
+        self, key: str, value: str, description: Optional[str] = None
+    ) -> None:
+        result = await self.session.execute(
+            select(ApplicationSetting).where(ApplicationSetting.key == key)
+        )
+        row = result.scalar_one_or_none()
+        if row:
+            row.value = value
+            if description is not None:
+                row.description = description
+        else:
+            row = ApplicationSetting(key=key, value=value, description=description)
+            self.session.add(row)
+        await self.session.commit()
 
     # ------------------------------------------------------------------
     # Discovery: find historical posts needing media recovery
@@ -68,8 +110,6 @@ class MediaBackfillService:
         Idempotent: existing jobs for the same (channel_id, post_message_id)
         are not duplicated. Returns the number of newly created jobs.
         """
-        from sqlalchemy import exists
-
         existing_job = exists().where(and_(
             MediaBackfillJob.channel_id == Post.channel_id,
             MediaBackfillJob.post_message_id == Post.message_id,
@@ -106,6 +146,63 @@ class MediaBackfillService:
             await self.session.commit()
         return created
 
+    async def auto_discover(
+        self, interval_seconds: int = DISCOVERY_INTERVAL_SECONDS, limit: int = 200
+    ) -> int:
+        """Run discovery if due, governed by a durable settings marker.
+
+        Idempotent and bounded: only creates jobs for posts that do not already
+        have a backfill job, and only when the discovery interval has elapsed.
+        Returns the number of newly created jobs.
+        """
+        now = datetime.now(timezone.utc)
+        last = await self._get_marker(MARKER_LAST_DISCOVERY_AT)
+        due = True
+        if last:
+            try:
+                last_dt = datetime.fromisoformat(last)
+                if (now - last_dt).total_seconds() < interval_seconds:
+                    due = False
+            except ValueError:
+                due = True
+
+        if not due:
+            logger.debug("Media backfill auto-discovery not yet due (interval=%ss)", interval_seconds)
+            return 0
+
+        logger.info("Media backfill auto-discovery started")
+        created = await self.discover_needing_backfill(limit=limit)
+        await self._set_marker(
+            MARKER_LAST_DISCOVERY_AT,
+            now.isoformat(),
+            "Last automatic media backfill discovery run",
+        )
+        if created:
+            ver = await self._get_marker(MARKER_DISCOVERY_VERSION)
+            next_ver = (int(ver) + 1) if (ver and ver.isdigit()) else 1
+            await self._set_marker(
+                MARKER_DISCOVERY_VERSION,
+                str(next_ver),
+                "Media backfill auto-discovery version (increments when a pass finds work)",
+            )
+            logger.info("Media backfill auto-discovery completed: %d new job(s)", created)
+        else:
+            logger.info("Media backfill auto-discovery completed: no new jobs")
+        return created
+
+    async def has_pending_jobs(self) -> bool:
+        """Return True if any backfill job is pending, processing, or retryable."""
+        result = await self.session.execute(
+            select(MediaBackfillJob.id)
+            .where(
+                MediaBackfillJob.status.in_(
+                    [STATE_PENDING, STATE_PROCESSING, STATE_RETRY_SCHEDULED]
+                )
+            )
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
     # ------------------------------------------------------------------
     # Job claiming with lease (concurrency control)
     # ------------------------------------------------------------------
@@ -137,8 +234,6 @@ class MediaBackfillService:
         if job is None:
             return None
 
-        # Capture attempts before the SQL update increments it in the DB,
-        # otherwise reading job.attempts after commit reflects the new value.
         current_attempts = job.attempts
 
         lease_owner = str(uuid.uuid4())
@@ -222,6 +317,12 @@ class MediaBackfillService:
         except telethon_errors.FloodWaitError as exc:
             wait = min(exc.seconds, 86400)
             flood_until = datetime.now(timezone.utc) + timedelta(seconds=wait)
+            logger.warning(
+                "Media backfill FloodWait for channel %s message %s: retry after %ss",
+                job.channel_id,
+                job.post_message_id,
+                wait,
+            )
             await self._mark_retry(
                 job, f"FloodWait: retry after {wait}s", run_after=flood_until
             )
@@ -286,6 +387,13 @@ class MediaBackfillService:
         mime_type = media_info.get("mime_type") or ""
         file_id = media_info["file_id"]
 
+        # Never download dangerous inline types (HTML/SVG execution risk).
+        if mime_type in DANGEROUS_INLINE_MIMES:
+            await self._mark_terminal(
+                job, STATE_UNAVAILABLE, f"unsafe media type not downloaded: {mime_type}"
+            )
+            return STATE_UNAVAILABLE
+
         # Validate MIME type before downloading.
         if not mime_type.startswith(DOWNLOADABLE_MIME_PREFIXES):
             await self._mark_terminal(
@@ -293,8 +401,8 @@ class MediaBackfillService:
             )
             return STATE_UNAVAILABLE
 
-        # Check for an existing Media record (dedup by file_id).
-        media = await self.session.get(Media, file_id)
+        # Check for an existing Media record (dedup by Telegram file_id, not PK).
+        media = await self._get_media_by_file_id(file_id)
         if media is None:
             media = Media(
                 file_id=file_id,
@@ -307,10 +415,19 @@ class MediaBackfillService:
             await self.session.flush()
         post.media_file_id = media.id
 
-        # Skip re-download if file already stored.
+        # Skip re-download if file already stored AND present on disk.
         if media.storage_path:
-            await self._mark_downloaded(job, media.id)
-            return STATE_DOWNLOADED
+            disk_path = Path(settings.media_root) / media.storage_path
+            if disk_path.exists():
+                await self._mark_downloaded(job, media.id)
+                return STATE_DOWNLOADED
+            # File missing from disk: reset storage and re-download.
+            logger.warning(
+                "Media file missing from disk, re-downloading: %s",
+                media.storage_path,
+            )
+            media.storage_path = ""
+            media.size_bytes = 0
 
         # Download the media file (outside any long transaction).
         media_dir = Path(settings.media_root) / str(channel.id)
@@ -340,6 +457,13 @@ class MediaBackfillService:
 
         await self._mark_downloaded(job, media.id)
         return STATE_DOWNLOADED
+
+    async def _get_media_by_file_id(self, file_id: str) -> Optional[Media]:
+        """Look up a Media record by its Telegram file_id (unique), not by PK."""
+        result = await self.session.execute(
+            select(Media).where(Media.file_id == file_id)
+        )
+        return result.scalar_one_or_none()
 
     # ------------------------------------------------------------------
     # Terminal / retry state transitions

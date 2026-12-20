@@ -30,10 +30,13 @@ Checks:
 
 Resolution:
 
-1. `POST /api/v1/media/backfill` to discover posts missing media links and enqueue a backfill job
-   (idempotent; existing jobs are not duplicated).
+1. Recovery is **automatic**: the API runs discovery on startup and the worker runs bounded discovery
+   every 10 minutes. Existing installations with migration 0004 already applied begin recovering on
+   the next start — no manual trigger and no re-run migration required. To force discovery now,
+   call `POST /api/v1/media/backfill` (admin; idempotent; existing jobs are not duplicated).
 2. Monitor `GET /api/v1/media/backfill/status` until `downloaded`/`failed`/`unavailable` counts
-   stabilize and `pending` reaches 0.
+   stabilize and `pending` reaches 0. The feed shell shows a compact recovery status card
+   (pending/processing/downloaded/failed/retryable + last activity).
 3. Retry `failed`/`retry_scheduled` jobs (they are retried automatically with backoff; permanent
    failures are marked `unavailable`).
 4. Media that is disabled, too large, missing on disk, or from an unavailable source shows an
