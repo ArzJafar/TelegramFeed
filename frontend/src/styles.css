@@ -117,9 +117,6 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  body {
-    @apply bg-[var(--bg)] text-[var(--ink)];
-  }
   [dir="rtl"] {
     font-family: var(--tf-font-sans);
   }

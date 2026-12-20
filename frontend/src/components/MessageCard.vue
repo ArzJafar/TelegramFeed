@@ -67,6 +67,9 @@ function onImgError(e: Event) {
 
 <template>
   <article
+    data-feed-card
+    :data-feed-key="`${post.channel_id}:${post.message_id}`"
+    tabindex="0"
     class="group relative overflow-hidden rounded-card border transition-colors duration-base"
     :class="
       post.is_read

@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Phase 1 — UI/UX redesign (2026-12-20)
+- Added the v2 shell (`AppRail`, `TopBar`, `DigestPanel`, `MobileTabBar`, `App.vue` grid), theme/direction persistence, and a standalone guest layout.
+- Added the canonical `styles/tf.css` design system, numeric surface scale, focus/reduced-motion states, and fixed tokens.
+- Added `CommandPalette` (Ctrl/Cmd+K, debounced search, channel jump), single `Toast`/`useToast`, and dynamic digest (unread total, top channels, catch-up, page-scoped mark-all).
+- Integrated `FeedView` into the shell (removed duplicate rail/old page wrapper, added fetch/filter/pagination/shortcuts/palette wiring), and removed old `Sidebar`/`TopBar`.
+- Added `docs/PHASE1_COMPLETION.md`; frontend build/typecheck/lint and 11 unit tests pass, 6/6 viewport and functional browser checks pass. Feed card/media rebuild deferred to Phase 2.
+
 ### Phase 0 — Audit & foundation (2026-12-20)
 - Added `docs/PROJECT_AUDIT.md` verified findings (media backfill root cause, auth/settings/sync/deployment gaps) and ADRs `docs/decisions/0001–0004`.
 - Added `docs/development.md`, `docs/configuration.md`, `docs/troubleshooting.md`, `docs/upgrading.md`.

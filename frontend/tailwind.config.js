@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  darkMode: "class",
+  darkMode: ["selector", "[data-theme=dark]"],
   content: ["./index.html", "./src/**/*.{vue,js,ts,jsx,tsx}"],
   theme: {
     extend: {
@@ -14,6 +14,17 @@ export default {
           DEFAULT: "var(--surface)",
           light: "#FFFFFF",
           dark: "#161C33",
+          50: "var(--surface-50)",
+          100: "var(--surface-100)",
+          200: "var(--surface-200)",
+          300: "var(--surface-300)",
+          400: "var(--surface-400)",
+          500: "var(--surface-500)",
+          600: "var(--surface-600)",
+          700: "var(--surface-700)",
+          800: "var(--surface-800)",
+          900: "var(--surface-900)",
+          950: "var(--surface-950)",
         },
         surface2: {
           DEFAULT: "var(--surface2)",
@@ -33,7 +44,7 @@ export default {
         line: {
           DEFAULT: "var(--line)",
           light: "#E0E5EF",
-          dark: "#263650",
+          dark: "#262E4E",
         },
         accent: {
           DEFAULT: "var(--accent)",
