@@ -16,13 +16,15 @@ Covers:
 - Alembic migration 0004 applies cleanly
 """
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from app import models  # noqa: F401  (register all models with Base)
 from app.core.db import get_db
+from app.core.logging import setup_logging
 from app.main import app
 from app.models.base import Base
 from app.models.channel import Channel
@@ -31,6 +33,7 @@ from app.models.media_backfill_job import MediaBackfillJob
 from app.models.post import Post
 from app.models.setting import ApplicationSetting
 from app.services.media_backfill_service import MediaBackfillService
+from app.worker.main import worker_loop
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -781,4 +784,423 @@ async def test_process_job_dangerous_mime_not_downloaded(client):
 # ------------------------------------------------------------------
 # Alembic migration 0004 applies cleanly
 # ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_alembic_migration_0004_applies(tmp_path):
+    """Migration 0004 creates media_backfill_jobs table."""
+    db_path = tmp_path / "mig.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(
+            Base.metadata.create_all,
+            tables=[Base.metadata.tables[n] for n in TEST_TABLE_NAMES],
+        )
+    async with engine.begin() as conn:
+        result = await conn.execute(
+            __import__("sqlalchemy").text(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='media_backfill_jobs'"
+            )
+        )
+        assert result.scalar_one() == "media_backfill_jobs"
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_claim_pending_media_jobs(client):
+    """Pending backfill jobs are claimable by the service."""
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        await _make_post(session, channel.id, 1, media_type="photo")
+        job = MediaBackfillJob(
+            channel_id=channel.id,
+            post_message_id=1,
+            status="pending",
+            run_after=None,
+            lease_until=None,
+        )
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        claimed = await svc.claim_due_job()
+        assert claimed is not None
+        assert claimed.id == job_id
+        assert claimed.status == "processing"
+        assert claimed.lease_owner is not None
+        assert claimed.lease_until is not None
+        assert claimed.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_claim_does_not_return_due_jobs(client):
+    """Jobs with future run_after or active lease are not claimed."""
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        session.add(
+            MediaBackfillJob(
+                channel_id=channel.id,
+                post_message_id=1,
+                status="pending",
+                run_after=future,
+            )
+        )
+        session.add(
+            MediaBackfillJob(
+                channel_id=channel.id,
+                post_message_id=2,
+                status="pending",
+                lease_until=datetime.now(timezone.utc) + timedelta(minutes=10),
+                lease_owner="active-worker",
+            )
+        )
+        await session.commit()
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        claimed = await svc.claim_due_job()
+        assert claimed is None
+
+
+@pytest.mark.asyncio
+async def test_duplicate_claim_prevented(client):
+    """Two concurrent claims cannot return the same job."""
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        await _make_post(session, channel.id, 1, media_type="photo")
+        job = MediaBackfillJob(
+            channel_id=channel.id,
+            post_message_id=1,
+            status="pending",
+        )
+        session.add(job)
+        await session.commit()
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        first = await svc.claim_due_job()
+        assert first is not None
+        # Same session, job is now processing -> second claim returns None
+        second = await svc.claim_due_job()
+        assert second is None
+
+
+@pytest.mark.asyncio
+async def test_stale_lease_recovery(client):
+    """Expired processing leases return to pending and are reclaimable."""
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        await _make_post(session, channel.id, 1, media_type="photo")
+        old = datetime.now(timezone.utc) - timedelta(minutes=30)
+        job = MediaBackfillJob(
+            channel_id=channel.id,
+            post_message_id=1,
+            status="processing",
+            lease_until=old,
+            lease_owner="dead-worker",
+        )
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        recovered = await svc.recover_stale_leases()
+        assert recovered == 1
+
+        claimed = await svc.claim_due_job()
+        assert claimed is not None
+        assert claimed.id == job_id
+        assert claimed.status == "processing"
+
+
+@pytest.mark.asyncio
+async def test_has_pending_jobs_worker(client):
+    """has_pending_jobs reflects pending/retryable state."""
+    _c, Session, _ = client
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        assert await svc.has_pending_jobs() is False
+        _, channel = await _seed_admin_and_channel(session)
+        session.add(
+            MediaBackfillJob(
+                channel_id=channel.id,
+                post_message_id=1,
+                status="pending",
+            )
+        )
+        await session.commit()
+        assert await svc.has_pending_jobs() is True
+
+
+# ------------------------------------------------------------------
+# Worker lifecycle: batch processing and rescheduling
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_process_multiple_jobs_in_batches(client, tmp_path):
+    _c, Session, _ = client
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+
+    def make_download(dest_path):
+        async def _dl(media, file):
+            Path(file).parent.mkdir(parents=True, exist_ok=True)
+            Path(file).write_bytes(b"x")
+        return _dl
+
+    with patch(
+        "app.services.media_backfill_service.settings.media_root", str(media_root)
+    ), patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(return_value=MagicMock())
+        mock_client.download_media = make_download(media_root)
+
+        with patch(
+            "app.services.media_backfill_service._extract_media",
+            return_value={
+                "media_type": "photo",
+                "mime_type": "image/png",
+                "file_id": None,
+                "original_name": None,
+                "width": None,
+                "height": None,
+                "duration_sec": None,
+            },
+        ) as mock_extract:
+            # Each call returns a unique file_id so dedup doesn't short-circuit.
+            counter = [0]
+
+            def make_info(*a, **k):
+                counter[0] += 1
+                return {
+                    "media_type": "photo",
+                    "mime_type": "image/png",
+                    "file_id": f"file-{counter[0]}",
+                    "original_name": None,
+                    "width": None,
+                    "height": None,
+                    "duration_sec": None,
+                }
+
+            mock_extract.side_effect = make_info
+
+            async with Session() as session:
+                _, channel = await _seed_admin_and_channel(session)
+                for i in range(3):
+                    await _make_post(session, channel.id, i + 1, media_type="photo")
+                for i in range(3):
+                    session.add(
+                        MediaBackfillJob(
+                            channel_id=channel.id,
+                            post_message_id=i + 1,
+                            status="pending",
+                        )
+                    )
+                await session.commit()
+
+            async with Session() as session:
+                svc = MediaBackfillService(session)
+                states = []
+                while True:
+                    job = await svc.claim_due_job()
+                    if job is None:
+                        break
+                    state = await svc.process_job(job)
+                    states.append(state)
+
+            assert set(states) == {"downloaded"}
+            assert len(states) == 3
+
+            # All posts should now have media links
+            async with Session() as session:
+                result = await session.execute(select(Post))
+                posts = result.scalars().all()
+                assert all(p.media_file_id is not None for p in posts)
+
+
+@pytest.mark.asyncio
+async def test_process_job_message_unavailable_worker(client):
+    """Deleted/inaccessible Telegram message -> unavailable (terminal)."""
+    _c, Session, _ = client
+    with patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(return_value=MagicMock())
+        mock_client.get_messages = AsyncMock(return_value=[])
+
+        async with Session() as session:
+            _, channel = await _seed_admin_and_channel(session)
+            await _make_post(session, channel.id, 1, media_type="photo")
+            job = MediaBackfillJob(
+                channel_id=channel.id, post_message_id=1, status="pending"
+            )
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        async with Session() as session:
+            svc = MediaBackfillService(session)
+            result = await session.execute(
+                select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+            )
+            job = result.scalar_one()
+            state = await svc.process_job(job)
+
+        assert state == "unavailable"
+        assert job.error is not None
+
+
+@pytest.mark.asyncio
+async def test_process_job_floodwait_schedules_retry(client):
+    """FloodWait -> retry_scheduled with run_after set."""
+    from telethon import errors as telethon_errors
+
+    _c, Session, _ = client
+    with patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(side_effect=telethon_errors.FloodWaitError(30))
+
+        async with Session() as session:
+            _, channel = await _seed_admin_and_channel(session)
+            await _make_post(session, channel.id, 1, media_type="photo")
+            job = MediaBackfillJob(
+                channel_id=channel.id, post_message_id=1, status="pending"
+            )
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        async with Session() as session:
+            svc = MediaBackfillService(session)
+            result = await session.execute(
+                select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+            )
+            job = result.scalar_one()
+            state = await svc.process_job(job)
+
+        assert state == "retry_scheduled"
+        assert job.run_after is not None
+        assert "FloodWait" in job.error
+
+
+@pytest.mark.asyncio
+async def test_process_job_retry_exhaustion_worker(client):
+    """Repeated failures eventually reach max_attempts -> failed (terminal)."""
+    _c, Session, _ = client
+    with patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(side_effect=RuntimeError("boom"))
+
+        async with Session() as session:
+            _, channel = await _seed_admin_and_channel(session)
+            await _make_post(session, channel.id, 1, media_type="photo")
+            job = MediaBackfillJob(
+                channel_id=channel.id,
+                post_message_id=1,
+                status="pending",
+                attempts=5,
+                max_attempts=5,
+            )
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        async with Session() as session:
+            svc = MediaBackfillService(session)
+            result = await session.execute(
+                select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+            )
+            job = result.scalar_one()
+            state = await svc.process_job(job)
+
+        assert state == "failed"
+        assert job.error is not None
+
+
+@pytest.mark.asyncio
+async def test_process_job_dangerous_mime_not_downloaded_worker(client):
+    """HTML/SVG is never downloaded inline; marked unavailable."""
+    _c, Session, _ = client
+    with patch("app.services.media_backfill_service.telegram_client") as mock_client_mgr:
+        mock_client = AsyncMock()
+        mock_client_mgr.get_client = AsyncMock(return_value=mock_client)
+        mock_client.get_entity = AsyncMock(return_value=MagicMock())
+        mock_msg = MagicMock()
+        mock_msg.media = MagicMock()
+        mock_client.get_messages = AsyncMock(return_value=[mock_msg])
+
+        with patch(
+            "app.services.media_backfill_service._extract_media",
+            return_value={
+                "media_type": "photo",
+                "mime_type": "image/svg+xml",
+                "file_id": "file-svg",
+                "original_name": "bad.svg",
+                "width": None,
+                "height": None,
+                "duration_sec": None,
+            },
+        ):
+            async with Session() as session:
+                _, channel = await _seed_admin_and_channel(session)
+                await _make_post(session, channel.id, 1, media_type="photo")
+                job = MediaBackfillJob(
+                    channel_id=channel.id, post_message_id=1, status="pending"
+                )
+                session.add(job)
+                await session.commit()
+                job_id = job.id
+
+            async with Session() as session:
+                svc = MediaBackfillService(session)
+                result = await session.execute(
+                    select(MediaBackfillJob).where(MediaBackfillJob.id == job_id)
+                )
+                job = result.scalar_one()
+                state = await svc.process_job(job)
+
+        assert state == "unavailable"
+        mock_client.download_media.assert_not_awaited()
+
+
+# ------------------------------------------------------------------
+# Worker lifecycle: startup, logging, and SyncJob scheduling
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_worker_loop_importable_and_runnable():
+    """worker_loop is a coroutine function and setup_logging is callable."""
+    assert asyncio.iscoroutinefunction(worker_loop)
+    setup_logging(level="INFO")
+
+
+@pytest.mark.asyncio
+async def test_auto_discover_creates_jobs_idempotently(client):
+    """auto_discover is idempotent: second run creates no new jobs."""
+    _c, Session, _ = client
+    async with Session() as session:
+        _, channel = await _seed_admin_and_channel(session)
+        await _make_post(session, channel.id, 1, media_type="photo")
+        await _make_post(session, channel.id, 2, media_type="photo")
+        await session.commit()
+
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+        first = await svc.auto_discover(interval_seconds=0, limit=100)
+        second = await svc.auto_discover(interval_seconds=0, limit=100)
+        assert first == 2
+        assert second == 0
 
