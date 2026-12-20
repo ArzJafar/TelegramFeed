@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TelegramFeed — Redesign Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;800&display=swap" rel="stylesheet">
+<!--
+AGENT BRIEF (implement in Vue 3 + Tailwind; this file is the visual source of truth)
+1. Tokens: copy CSS variables in :root and [data-theme=dark] into tailwind.config theme.extend.colors / CSS vars. Use logical properties only (margin-inline, inset-inline-start) so RTL/LTR mirror for free.
+2. Font: Vazirmatn (Persian + Latin), weights 400/500/600/800. Body 15px/1.9 for Persian.
+3. Layout: icon rail (76px) | feed column (max 680px) | digest panel (330px, hidden < 1180px). Mobile: bottom tab bar, no rail/panel.
+4. Unread is the primary state: unread cards have an accent bar on the inline-start edge and a stronger title; read cards fade to 62% opacity. No heavy borders anywhere.
+5. Channel Stories strip: avatar ring = unread count (ring filled proportionally). Click filters feed.
+6. Feed groups by day (Today / Yesterday) with sticky headers. Cards show: avatar, channel, time, text (clamped to 6 lines + "continue"), media/link preview, footer stats; actions appear on hover/focus.
+7. Keyboard: j/k move, e toggle read, b bookmark, o open in Telegram, Ctrl/Cmd+K command palette search, / focuses search.
+8. Digest panel: unread count, estimated reading time, "Start catching up" (focus mode jumps to oldest unread), channel activity bars.
+9. Dark/light theme and RTL/LTR switch are real settings; both must be fully supported.
+10. Respect prefers-reduced-motion. Visible focus ring on every interactive element. Min tap target 40px.
+-->
+<style>
+:root{
+  --bg:#EEF1F6; --surface:#fff; --surface2:#F5F7FB; --ink:#141A2C; --muted:#677089; --line:#E0E5EF;
+  --accent:#3D5AFE; --accent-soft:#E6EAFF; --mark:#F0A500; --ok:#12997A; --shadow:0 1px 2px rgba(20,26,44,.05),0 8px 24px -12px rgba(20,26,44,.12);
+}
+[data-theme=dark]{
+  --bg:#0E1325; --surface:#161C33; --surface2:#1C2340; --ink:#E8EBF8; --muted:#8B94B3; --line:#262E4E;
+  --accent:#7B90FF; --accent-soft:#252E5E; --mark:#FFBE3D; --ok:#3FD3A9; --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font-family:'Vazirmatn',system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.9;display:grid;grid-template-columns:76px minmax(0,1fr) 330px;transition:background .25s}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:10px}
+.rail{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 0;border-inline-end:1px solid var(--line);background:var(--surface)}
+.logo{width:44px;height:44px;border-radius:14px;background:var(--accent);display:grid;place-items:center;color:#fff;font-weight:800;margin-bottom:14px}
+.nav{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;color:var(--muted);position:relative;transition:.15s}
+.nav:hover{background:var(--surface2);color:var(--ink)}
+.nav.on{background:var(--accent-soft);color:var(--accent)}
+.nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav b{position:absolute;top:4px;inset-inline-end:2px;min-width:18px;height:18px;border-radius:9px;background:var(--accent);color:#fff;font-size:10px;line-height:18px;text-align:center;padding:0 4px}
+.spacer{flex:1}
+main{min-width:0;padding:0 28px 80px;max-width:760px;margin-inline:auto;width:100%}
+.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);padding:16px 0 12px;display:flex;gap:10px;align-items:center}
+.search{flex:1;height:46px;border-radius:23px;background:var(--surface);box-shadow:var(--shadow);display:flex;align-items:center;gap:10px;padding:0 18px;color:var(--muted);text-align:start}
+.search kbd{margin-inline-start:auto;font:600 11px 'Vazirmatn';background:var(--surface2);border-radius:7px;padding:1px 8px;direction:ltr}
+.ib{width:46px;height:46px;border-radius:50%;background:var(--surface);box-shadow:var(--shadow);display:grid;place-items:center;font-size:12px;font-weight:600}
+.stories{display:flex;gap:16px;overflow-x:auto;padding:10px 2px 14px;scrollbar-width:none}
+.story{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:64px;font-size:12px;color:var(--muted)}
+.story.on{color:var(--ink);font-weight:600}
+.ring{--p:60;width:60px;height:60px;border-radius:50%;padding:3px;background:conic-gradient(var(--accent) calc(var(--p)*1%),var(--line) 0);display:grid;place-items:center;transition:transform .15s}
+.story:hover .ring{transform:scale(1.06)}
+.av{width:100%;height:100%;border-radius:50%;border:3px solid var(--bg);display:grid;place-items:center;font-weight:800;color:#fff;font-size:15px}
+.story span{max-width:68px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 8px}
+.seg{display:flex;background:var(--surface);border-radius:14px;padding:4px;box-shadow:var(--shadow)}
+.seg button{padding:5px 16px;border-radius:10px;font-size:13px;font-weight:500;color:var(--muted)}
+.seg button.on{background:var(--accent);color:#fff}
+.count{color:var(--muted);font-size:13px}
+.day{position:sticky;top:78px;z-index:3;font-size:12px;font-weight:600;color:var(--muted);padding:14px 0 8px;display:flex;align-items:center;gap:12px}
+.day::after{content:"";flex:1;height:1px;background:var(--line)}
+.day i{font-style:normal;background:var(--bg);padding-inline-end:2px}
+.post{position:relative;background:var(--surface);border-radius:20px;padding:18px 20px 12px;margin-bottom:12px;box-shadow:var(--shadow);transition:opacity .25s,transform .15s}
+.post.unread::before{content:"";position:absolute;inset-inline-start:0;top:22px;bottom:22px;width:4px;border-radius:0 4px 4px 0;background:var(--accent)}
+[dir=rtl] .post.unread::before{border-radius:4px 0 0 4px}
+.post.read{opacity:.62}
+.post.read:hover,.post.focus{opacity:1}
+.post.focus{outline:2px solid var(--accent-soft);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow)}
+.head{display:flex;align-items:center;gap:12px}
+.head .av{width:40px;height:40px;border:0;font-size:13px;flex:none}
+.who{line-height:1.5;min-width:0}
+.who b{display:block;font-weight:600;font-size:14px}
+.who small{color:var(--muted);font-size:12px}
+.acts{margin-inline-start:auto;display:flex;gap:2px;opacity:0;transition:.15s}
+.post:hover .acts,.post:focus-within .acts,.post.focus .acts{opacity:1}
+.acts button{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}
+.acts button:hover{background:var(--surface2);color:var(--ink)}
+.acts .bm.on{color:var(--mark)}
+.acts svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.acts .bm.on svg{fill:currentColor}
+.text{margin-top:10px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.text.open{display:block}
+.more{color:var(--accent);font-size:13px;font-weight:600;margin-top:2px}
+.link{color:var(--accent);direction:ltr;unicode-bidi:plaintext;word-break:break-all}
+.media{margin-top:12px;height:210px;border-radius:14px;position:relative;overflow:hidden;display:grid;place-items:center;color:#fff}
+.media::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,rgba(255,255,255,.07) 0 14px,transparent 14px 28px)}
+.media svg{width:44px;height:44px;z-index:1;fill:#fff;opacity:.9}
+.media em{position:absolute;inset-block-end:10px;inset-inline-start:12px;z-index:1;font:600 11px 'Vazirmatn';background:rgba(0,0,0,.45);padding:1px 9px;border-radius:9px;font-style:normal}
+.pv{display:flex;margin-top:12px;border-radius:14px;background:var(--surface2);overflow:hidden;border-inline-start:3px solid var(--accent)}
+.pv div{padding:10px 14px;line-height:1.7}
+.pv b{display:block;font-size:14px}.pv small{color:var(--muted);direction:ltr;display:block;text-align:start}
+.foot{display:flex;align-items:center;gap:16px;margin-top:10px;padding-top:8px;color:var(--muted);font-size:12.5px}
+.foot a{margin-inline-start:auto;color:var(--accent);font-weight:600;text-decoration:none}
+.panel{position:sticky;top:0;height:100vh;overflow:auto;padding:76px 22px 24px 4px;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--surface);border-radius:20px;padding:18px 20px;box-shadow:var(--shadow)}
+.card h3{font-size:14px;font-weight:600;margin-bottom:6px}
+.big{font-size:42px;font-weight:800;line-height:1.2;letter-spacing:-.02em}
+.card p{color:var(--muted);font-size:13px}
+.go{margin-top:14px;width:100%;height:46px;border-radius:14px;background:var(--accent);color:#fff;font-weight:600}
+.go:hover{filter:brightness(1.08)}
+.act{display:flex;align-items:center;gap:10px;font-size:13px;margin-top:10px}
+.act span:first-child{width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.act i{flex:1;height:8px;border-radius:4px;background:var(--surface2);overflow:hidden}
+.act i b{display:block;height:100%;border-radius:4px;background:var(--accent)}
+.act em{font-style:normal;color:var(--muted);width:26px;text-align:end;font-size:12px}
+.set{display:flex;gap:8px}.set button{flex:1;height:40px;border-radius:12px;background:var(--surface2);font-size:13px;font-weight:500}
+.set button:hover{color:var(--accent)}
+dialog{border:0;border-radius:22px;background:var(--surface);color:var(--ink);box-shadow:0 30px 80px -20px rgba(0,0,0,.5);padding:0;width:min(560px,92vw);margin:12vh auto auto}
+dialog::backdrop{background:rgba(10,14,30,.55);backdrop-filter:blur(4px)}
+.pal input{width:100%;height:60px;border:0;background:none;color:var(--ink);font:500 17px 'Vazirmatn';padding:0 22px;outline:0;border-bottom:1px solid var(--line)}
+.pal ul{list-style:none;padding:8px;max-height:300px;overflow:auto}
+.pal li{padding:10px 14px;border-radius:12px;display:flex;gap:10px;cursor:pointer}
+.pal li:hover,.pal li.sel{background:var(--accent-soft)}
+.pal li small{margin-inline-start:auto;color:var(--muted)}
+.tabbar{display:none}
+.toast{position:fixed;inset-block-end:24px;inset-inline:0;margin:auto;width:max-content;background:var(--ink);color:var(--bg);padding:8px 20px;border-radius:20px;font-size:13px;opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;z-index:20}
+.toast.show{opacity:1;transform:none}
+@media(max-width:1180px){body{grid-template-columns:76px minmax(0,1fr)}.panel{display:none}}
+@media(max-width:720px){
+  body{grid-template-columns:1fr}.rail{display:none}main{padding:0 14px 90px}
+  .tabbar{display:flex;position:fixed;inset-inline:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);justify-content:space-around;padding:6px 0 max(6px,env(safe-area-inset-bottom));z-index:6}
+  .acts{opacity:1}.search kbd{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body data-theme="">
+<nav class="rail" aria-label="ناوبری">
+  <div class="logo">tf</div>
+  <button class="nav on" title="خوراک"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><b id="navUn">۰</b></button>
+  <button class="nav" title="نشان‌شده‌ها"><svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg></button>
+  <button class="nav" title="کانال‌ها"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></svg></button>
+  <button class="nav" title="دسته‌ها"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></button>
+  <button class="nav" title="همگام‌سازی"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4M5 3v4h4M19 21v-4h-4"/></svg></button>
+  <div class="spacer"></div>
+  <button class="nav" title="تنظیمات"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg></button>
+</nav>
+
+<main>
+  <div class="top">
+    <button class="search" id="openPal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>جستجو در همهٔ پیام‌ها<kbd>Ctrl K</kbd></button>
+    <button class="ib" id="dirBtn" title="جهت صفحه">EN</button>
+    <button class="ib" id="themeBtn" title="تم">◐</button>
+  </div>
+  <div class="stories" id="stories"></div>
+  <div class="bar">
+    <div class="seg" id="seg"><button class="on" data-f="all">همه</button><button data-f="unread">خوانده‌نشده</button><button data-f="bm">نشان‌شده</button></div>
+    <span class="count" id="count"></span>
+  </div>
+  <div id="feed"></div>
+</main>
+
+<aside class="panel">
+  <div class="card">
+    <h3>مرور امروز</h3>
+    <div class="big" id="bigUn">۰</div>
+    <p id="eta"></p>
+    <button class="go" id="catch">شروع مرور</button>
+  </div>
+  <div class="card"><h3>پرتحرک‌ترین کانال‌ها</h3><div id="activity"></div></div>
+  <div class="card"><h3>میانبرها</h3><p>J / K حرکت بین پست‌ها · E خوانده‌شد · B نشان‌کردن · O باز کردن در تلگرام</p></div>
+  <div class="card"><h3>همه را علامت بزن</h3><div class="set"><button id="markAll">خوانده‌شد</button><button id="specBtn">راهنمای طراحی</button></div></div>
+</aside>
+
+<div class="tabbar"><button class="nav on">خوراک</button><button class="nav">نشان‌ها</button><button class="nav">کانال‌ها</button><button class="nav">تنظیمات</button></div>
+
+<dialog class="pal" id="pal"><input id="q" placeholder="جستجو یا پرش به کانال…" autocomplete="off"><ul id="res"></ul></dialog>
+<dialog id="spec"><div style="padding:24px 26px;line-height:1.9">
+<h3 style="margin-bottom:8px">راهنمای پیاده‌سازی</h3>
+<p style="color:var(--muted);font-size:14px">رنگ‌ها و فاصله‌ها از متغیرهای CSS همین فایل (:root و [data-theme=dark]) برداشته شود. فقط ویژگی‌های منطقی CSS (inline-start/end) برای پشتیبانی RTL و LTR. کارت خوانده‌نشده نوار رنگی کنار دارد و خوانده‌شده‌ها کم‌رنگ می‌شوند. فهرست کامل رفتارها در کامنت بالای فایل (View Source) آمده است.</p>
+<button class="go" onclick="spec.close()">بستن</button></div></dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const fa=n=>Number(n).toLocaleString('fa-IR');
+const CH={dev:{n:'توییت برنامه نویسی',h:'@devtwitter',c:'#3D5AFE',i:'DT'},lin:{n:'Linuxor',h:'@Linuxor',c:'#12997A',i:'LX'},ai:{n:'هوش مصنوعی روز',h:'@aiday',c:'#C2410C',i:'AI'},sec:{n:'امنیت و شبکه',h:'@netsec_fa',c:'#7C3AED',i:'NS'}};
+const P=[
+{id:1,ch:'dev',t:'13 دقیقه پیش',d:'امروز',un:1,s:73,fw:5,text:'ابزار databasus واقعا یکی از راحت‌ترین ابزارها برای گرفتن بکاپ از دیتابیس‌های PostgreSQL, MongoDB, MySQL و MariaDB هست. میتونید تنظیم کنید نوتیف به تلگرامتون بیاد، فضای نگهداری بکاپ S3 یا جای دیگه باشه. حتی راحت ازش برای Restore دیتابیس استفاده کنید.',link:'github.com/databasus/databasus',pv:['databasus/databasus','github.com']},
+{id:2,ch:'dev',t:'13 دقیقه پیش',d:'امروز',un:1,s:89,fw:5,text:'یه نکته کوچیک ولی خیلی کاربردی دربارهٔ index در PostgreSQL:\nقبل از اضافه کردن index روی هر ستون، با EXPLAIN ANALYZE ببین واقعا Seq Scan مشکل‌ساز هست یا نه.',media:['#3D5AFE','#7B90FF','تصویر · ۱۲۰۰×۶۰۰']},
+{id:3,ch:'lin',t:'۹ ساعت پیش',d:'امروز',un:1,s:4762,fw:55,text:'چهل سال پیش اینطوری اسکرین‌شات میگرفتن 😁',media:['#12997A','#0B5E4A','عکس · ۴۷۶۲ بازدید']},
+{id:4,ch:'ai',t:'۱۰ ساعت پیش',d:'امروز',un:1,s:2310,fw:31,text:'مدل‌های جدید حالا می‌تونن کل یک مخزن کد رو در یک نشست بخونن و تغییرات هماهنگ روی چند فایل پیشنهاد بدن. نکتهٔ مهم برای تیم‌های کوچک اینه که هزینهٔ بازبینی کد بیشتر از هزینهٔ نوشتنش شده.\nپیشنهاد: قبل از ادغام، هر تغییر رو با تست‌های خودکار و یک بازبینی انسانی کوتاه چک کنید. در عمل بیشترین زمان صرفه‌جویی از همین مرحله میاد، نه از خود تولید کد. در ادامه چند الگوی کاربردی برای نوشتن prompt و ساختاردهی تسک‌ها آورده شده که تجربهٔ من رو در شش ماه گذشته خلاصه می‌کنه.'},
+{id:5,ch:'sec',t:'دیروز ۲۲:۱۰',d:'دیروز',un:0,s:1204,fw:12,text:'آسیب‌پذیری جدید در OpenSSH منتشر شد. اگر سرور شما به اینترنت باز است، نسخه را به‌روزرسانی کنید.',pv:['OpenSSH Security Advisory','openssh.com']},
+{id:6,ch:'lin',t:'دیروز ۱۸:۴۰',d:'دیروز',un:0,s:3098,fw:40,text:'دستور tldr رو نصب کنید. به جای خوندن man صفحه‌های طولانی، مثال‌های کاربردی هر دستور رو می‌بینید.'}
+];
+let filter='all',focusI=0,ch=null;const bm=new Set();
+const $=s=>document.querySelector(s);
+const I={bm:'<svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg>',ck:'<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',op:'<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>',eye:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'};
+const vis=()=>P.filter(p=>(!ch||p.ch===ch)&&(filter=='all'||(filter=='unread'&&p.un)||(filter=='bm'&&bm.has(p.id))));
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._);t._=setTimeout(()=>t.classList.remove('show'),1600)}
+function stories(){
+  $('#stories').innerHTML=`<button class="story ${!ch?'on':''}" data-c=""><div class="ring" style="--p:100"><div class="av" style="background:var(--ink);color:var(--bg)">همه</div></div><span>همهٔ کانال‌ها</span></button>`+
+  Object.entries(CH).map(([k,c])=>{const u=P.filter(p=>p.ch===k&&p.un).length,a=P.filter(p=>p.ch===k).length;
+    return `<button class="story ${ch===k?'on':''}" data-c="${k}"><div class="ring" style="--p:${u?Math.max(25,u/a*100):0}"><div class="av" style="background:${c.c}">${c.i}</div></div><span>${c.n}</span></button>`}).join('');
+}
+function render(){
+  const v=vis();let h='',last='';
+  v.forEach((p,i)=>{const c=CH[p.ch];
+    if(p.d!==last){h+=`<div class="day"><i>${p.d}</i></div>`;last=p.d}
+    h+=`<article class="post ${p.un?'unread':'read'} ${i===focusI?'focus':''}" data-id="${p.id}" tabindex="0">
+    <div class="head"><div class="av" style="background:${c.c}">${c.i}</div><div class="who"><b>${c.n}</b><small>${c.h} · ${p.t}</small></div>
+    <div class="acts"><button class="bm ${bm.has(p.id)?'on':''}" data-a="bm" title="نشان‌کردن (B)">${I.bm}</button><button data-a="rd" title="خوانده شد (E)">${I.ck}</button><button data-a="op" title="باز کردن در تلگرام (O)">${I.op}</button></div></div>
+    <div class="text" ${p.text.length>260?'':'style="-webkit-line-clamp:unset"'}>${p.text.replace(/https?:\/\/\S+/g,'')}${p.link?`<br><span class="link">https://${p.link}</span>`:''}</div>
+    ${p.text.length>260?'<button class="more" data-a="more">ادامهٔ متن</button>':''}
+    ${p.media?`<div class="media" style="background:linear-gradient(135deg,${p.media[0]},${p.media[1]})"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 15l3-4 3 3 2-2 3 3z"/></svg><em>${p.media[2]}</em></div>`:''}
+    ${p.pv?`<div class="pv"><div><b>${p.pv[0]}</b><small>${p.pv[1]}</small></div></div>`:''}
+    <div class="foot"><span>${I.eye} ${fa(p.s)}</span><span>↪ ${fa(p.fw)}</span><a href="#">باز کردن در تلگرام</a></div></article>`});
+  if(!v.length)h='<div class="card" style="text-align:center;margin-top:20px"><h3>اینجا چیزی نیست</h3><p>همهٔ پست‌ها خوانده شده‌اند. کانال جدید اضافه کنید یا همگام‌سازی را اجرا کنید.</p></div>';
+  $('#feed').innerHTML=h;stories();stats();
+}
+function stats(){
+  const u=P.filter(p=>p.un).length;
+  $('#count').textContent=fa(vis().length)+' پست';$('#navUn').textContent=fa(u);$('#bigUn').textContent=fa(u);
+  $('#eta').textContent=u?`حدود ${fa(Math.max(1,Math.round(u*0.7)))} دقیقه تا به‌روز شدن`:'همه‌چیز را خوانده‌اید';
+  const m=Math.max(...Object.keys(CH).map(k=>P.filter(p=>p.ch===k).length));
+  $('#activity').innerHTML=Object.entries(CH).map(([k,c])=>{const n=P.filter(p=>p.ch===k).length;return `<div class="act"><span>${c.n}</span><i><b style="width:${n/m*100}%;background:${c.c}"></b></i><em>${fa(n)}</em></div>`}).join('');
+}
+function toggleRead(id){const p=P.find(x=>x.id==id);p.un=p.un?0:1;render()}
+$('#feed').addEventListener('click',e=>{
+  const art=e.target.closest('.post');if(!art)return;const id=art.dataset.id,a=e.target.closest('[data-a]')?.dataset.a;
+  if(a=='bm'){bm.has(+id)?bm.delete(+id):bm.add(+id);toast(bm.has(+id)?'نشان شد':'از نشان‌ها برداشته شد');render()}
+  else if(a=='rd')toggleRead(id);
+  else if(a=='op')toast('باز کردن در تلگرام');
+  else if(a=='more'){const t=art.querySelector('.text');t.classList.toggle('open');e.target.textContent=t.classList.contains('open')?'نمایش کمتر':'ادامهٔ متن'}
+});
+$('#stories').addEventListener('click',e=>{const b=e.target.closest('.story');if(b){ch=b.dataset.c||null;focusI=0;render()}});
+$('#seg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.f;[...$('#seg').children].forEach(x=>x.classList.toggle('on',x==b));focusI=0;render()});
+$('#markAll').onclick=()=>{P.forEach(p=>p.un=0);render();toast('همه خوانده شد')};
+$('#catch').onclick=()=>{filter='unread';[...$('#seg').children].forEach(x=>x.classList.toggle('on',x.dataset.f=='unread'));focusI=0;render();document.querySelector('.post')?.scrollIntoView({behavior:'smooth',block:'center'})};
+$('#themeBtn').onclick=()=>{const d=document.body.dataset.theme=='dark';document.body.dataset.theme=d?'':'dark';document.documentElement.dataset.theme=d?'':'dark'};
+$('#dirBtn').onclick=()=>{const r=document.documentElement.dir=='rtl';document.documentElement.dir=r?'ltr':'rtl';$('#dirBtn').textContent=r?'فا':'EN'};
+const pal=$('#pal'),q=$('#q'),res=$('#res');
+function pr(){const s=q.value.trim();const hits=P.filter(p=>!s||p.text.includes(s)||CH[p.ch].n.includes(s));
+  res.innerHTML=hits.map((p,i)=>`<li class="${i?'':'sel'}"><b>${CH[p.ch].n}</b><span>${p.text.slice(0,38)}…</span><small>${p.t}</small></li>`).join('')||'<li>نتیجه‌ای پیدا نشد. عبارت دیگری را امتحان کنید.</li>'}
+const openPal=()=>{pal.showModal();q.value='';pr();q.focus()};
+$('#openPal').onclick=openPal;q.oninput=pr;pal.onclick=e=>{if(e.target==pal)pal.close()};
+$('#specBtn').onclick=()=>$('#spec').showModal();
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key=='k'){e.preventDefault();openPal();return}
+  if(/INPUT|DIALOG/.test(document.activeElement.tagName)||document.querySelector('dialog[open]'))return;
+  const v=vis(),k=e.key.toLowerCase();
+  if(k=='/'){e.preventDefault();openPal();return}
+  if(k=='j'||k=='k'){focusI=Math.max(0,Math.min(v.length-1,focusI+(k=='j'?1:-1)));render();document.querySelectorAll('.post')[focusI]?.scrollIntoView({block:'center',behavior:'smooth'})}
+  if(v[focusI]){if(k=='e')toggleRead(v[focusI].id);if(k=='b'){const id=v[focusI].id;bm.has(id)?bm.delete(id):bm.add(id);render()}}
+});
+render();
+</script>
+</body>
+</html>
