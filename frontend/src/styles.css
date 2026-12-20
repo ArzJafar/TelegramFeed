@@ -38,35 +38,29 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ----- CSS custom properties (mirror the HTML mockup tokens) ----- */
 :root {
-  /* ---- Color (dark, restrained) ---- */
-  --tf-bg: #020617;
-  --tf-surface: #0b1120;
-  --tf-surface-elevated: #0f172a;
-  --tf-border: #1e293b;
-  --tf-border-hover: #334155;
-  --tf-border-focus: #818cf8;
+  --bg: #EEF1F6;           /* light default */
+  --surface: #fff;
+  --surface2: #F5F7FB;
+  --ink: #141A2C;
+  --muted: #677089;
+  --line: #E0E5EF;
+  --accent: #3D5AFE;
+  --accent-hover: #5547C7;
+  --accent-soft: #E6EAFF;
+  --mark: #F0A500;
+  --ok: #12997A;
+  --shadow: 0 1px 2px rgba(20,26,44,.05),0 8px 24px -12px rgba(20,26,44,.12);
 
-  --tf-text: #f1f5f9;
-  --tf-text-secondary: #cbd5e1;
-  --tf-text-muted: #94a3b8;
-  --tf-text-dim: #64748b;
+  /* Dark theme — applied via [data-theme=dark] */
+  /* [data-theme=dark] { --bg: #0E1325; --surface: #161C33; --surface2: #1C2340; --ink: #E8EBF8; --muted: #8B94B3; --line: #262E4E; --accent: #7B90FF; --accent-soft: #252E5E; --mark: #FFBE3D; --ok: #3FD3A9; --accent-hover: #9A8CFF; } */
 
-  --tf-accent: #6366f1;
-  --tf-accent-hover: #818cf8;
-  --tf-accent-subtle: rgba(99, 102, 241, 0.12);
+/* ---- Typography ---- */
+  --tf-font-sans: "Vazirmatn", "Inter", "system-ui", "sans-serif";
+  --tf-font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
 
-  --tf-success: #22c55e;
-  --tf-success-subtle: rgba(34, 197, 94, 0.12);
-  --tf-warning: #f59e0b;
-  --tf-warning-subtle: rgba(245, 158, 11, 0.12);
-  --tf-error: #ef4444;
-  --tf-error-subtle: rgba(239, 68, 68, 0.12);
-
-  /* ---- Typography ---- */
-  --tf-font-sans: "Vazirmatn", "Inter", system-ui, sans-serif;
-  --tf-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-
+/* ---- Type sizes (clamped for readability) ---- */
   --tf-text-xs: 0.75rem;
   --tf-text-xs-lh: 1.15rem;
   --tf-text-sm: 0.875rem;
@@ -79,8 +73,12 @@
   --tf-text-xl-lh: 1.75rem;
   --tf-text-2xl: 1.5rem;
   --tf-text-2xl-lh: 2rem;
+  --tf-text-3xl: 1.875rem;
+  --tf-text-3xl-lh: 2.25rem;
+  --tf-text-4xl: 2.25rem;
+  --tf-text-4xl-lh: 2.5rem;
 
-  /* ---- Spacing (4px base) ---- */
+/* ---- Spacing (4px base) ---- */
   --tf-space-1: 0.25rem;
   --tf-space-2: 0.5rem;
   --tf-space-3: 0.75rem;
@@ -92,16 +90,16 @@
   --tf-space-12: 3rem;
   --tf-space-16: 4rem;
 
-  /* ---- Layout ---- */
-  --tf-sidebar-width: 260px;
+/* ---- Layout constants ---- */
+  --tf-sidebar-width: 240px;         /* icon rail width */
   --tf-sidebar-collapsed: 72px;
-  --tf-read-width: 700px;      /* comfortable reading column */
+  --tf-read-width: 680px;            /* max comfortable reading column */
   --tf-page-pad: 1.5rem;
   --tf-card-radius: 0.75rem;
   --tf-input-radius: 0.625rem;
   --tf-button-radius: 0.625rem;
 
-  /* ---- Motion (reduced-motion friendly) ---- */
+/* ---- Motion (reduced-motion friendly) ---- */
   --tf-duration-fast: 120ms;
   --tf-duration-base: 200ms;
   --tf-ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -120,22 +118,19 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  body {
-    @apply bg-[var(--tf-bg)] text-[var(--tf-text)];
-  }
   [dir="rtl"] {
     font-family: var(--tf-font-sans);
   }
   /* Strong focus ring for keyboard navigation */
   :focus-visible {
-    outline: 2px solid var(--tf-border-focus);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
-    border-radius: 0.25rem;
+    border-radius: 10px;
   }
 
   ::selection {
-    background: var(--tf-accent);
-    color: #ffffff;
+    background: var(--accent);
+    color: #fff;
   }
 }
 
@@ -143,13 +138,13 @@
   /* Reading typography for long-form message content */
   .tf-read {
     line-height: 1.75;
-    color: var(--tf-text-secondary);
+    color: var(--muted);
   }
   .tf-read p {
     margin: 0 0 0.75em 0;
   }
   .tf-read a {
-    color: var(--tf-accent-hover);
+    color: var(--accent-hover);
     text-decoration: underline;
     text-underline-offset: 2px;
     text-decoration-thickness: 1px;
@@ -159,16 +154,16 @@
   .tf-read code {
     font-family: var(--tf-font-mono);
     font-size: 0.875em;
-    background: rgba(15, 23, 42, 0.6);
-    border: 1px solid var(--tf-border);
+    background: rgba(18, 155, 121, 0.1);
+    border: 1px solid var(--line);
     border-radius: 0.25rem;
     padding: 0 0.35em;
   }
   .tf-read pre {
     font-family: var(--tf-font-mono);
     font-size: 0.875em;
-    background: #020617;
-    border: 1px solid var(--tf-border);
+    background: var(--bg);
+    border: 1px solid var(--line);
     border-radius: 0.5rem;
     padding: 0.75rem 1rem;
     overflow-x: auto;
@@ -184,8 +179,8 @@
   .tf-read blockquote {
     margin: 0;
     padding-left: 0.75rem;
-    border-left: 2px solid var(--tf-border);
-    color: var(--tf-text-muted);
+    border-left: 2px solid var(--line);
+    color: var(--muted);
     font-style: italic;
   }
   .tf-read ul,
@@ -209,14 +204,13 @@
   height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: #020617;
+  background: var(--bg);
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 8px;
+  background: var(--line);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

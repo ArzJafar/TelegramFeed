@@ -1,38 +1,70 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  darkMode: "class",
+  darkMode: ["selector", "[data-theme=dark]"],
   content: ["./index.html", "./src/**/*.{vue,js,ts,jsx,tsx}"],
   theme: {
     extend: {
       colors: {
+        bg: {
+          DEFAULT: "var(--bg)",
+          light: "#F5F7FB",
+          dark: "#0E1325",
+        },
         surface: {
-          50: "#f8fafc",
-          100: "#f1f5f9",
-          200: "#e2e8f0",
-          300: "#cbd5e1",
-          400: "#94a3b8",
-          500: "#64748b",
-          600: "#475569",
-          700: "#334155",
-          800: "#1e293b",
-          900: "#0f172a",
-          950: "#020617",
+          DEFAULT: "var(--surface)",
+          light: "#FFFFFF",
+          dark: "#161C33",
+          50: "var(--surface-50)",
+          100: "var(--surface-100)",
+          200: "var(--surface-200)",
+          300: "var(--surface-300)",
+          400: "var(--surface-400)",
+          500: "var(--surface-500)",
+          600: "var(--surface-600)",
+          700: "var(--surface-700)",
+          800: "var(--surface-800)",
+          900: "var(--surface-900)",
+          950: "var(--surface-950)",
+        },
+        surface2: {
+          DEFAULT: "var(--surface2)",
+          light: "#F5F7FB",
+          dark: "#1C2340",
+        },
+        ink: {
+          DEFAULT: "var(--ink)",
+          light: "#141A2C",
+          dark: "#E8EBF8",
+        },
+        muted: {
+          DEFAULT: "var(--muted)",
+          light: "#677089",
+          dark: "#8B94B3",
+        },
+        line: {
+          DEFAULT: "var(--line)",
+          light: "#E0E5EF",
+          dark: "#262E4E",
         },
         accent: {
-          DEFAULT: "#6366f1",
-          dark: "#818cf8",
+          DEFAULT: "var(--accent)",
+          light: "#6658D9",
+          dark: "#7B90FF",
         },
-        success: {
-          DEFAULT: "#22c55e",
-          subtle: "rgba(34, 197, 94, 0.12)",
+        accentSoft: {
+          DEFAULT: "var(--accent-soft)",
+          light: "#5547C7",
+          dark: "#252E5E",
         },
-        warning: {
-          DEFAULT: "#f59e0b",
-          subtle: "rgba(245, 158, 11, 0.12)",
+        mark: {
+          DEFAULT: "var(--mark)",
+          light: "#FBBF24",
+          dark: "#FFBE3D",
         },
-        error: {
-          DEFAULT: "#ef4444",
-          subtle: "rgba(239, 68, 68, 0.12)",
+        ok: {
+          DEFAULT: "var(--ok)",
+          light: "#059669",
+          dark: "#3FD3A9",
         },
       },
       fontFamily: {
@@ -44,8 +76,10 @@ export default {
         sm: ["0.875rem", { lineHeight: "1.25rem" }],
         base: ["1rem", { lineHeight: "1.5rem" }],
         lg: ["1.125rem", { lineHeight: "1.75rem" }],
-        xl: ["1.25rem", { lineHeight: "1.75rem" }],
+        xl: ["1.25rem", { lineHeight: "2rem" }],
         "2xl": ["1.5rem", { lineHeight: "2rem" }],
+        "3xl": ["1.875rem", { lineHeight: "2.25rem" }],
+        "4xl": ["2.25rem", { lineHeight: "2.5rem" }],
       },
       spacing: {
         1: "0.25rem",
@@ -70,7 +104,7 @@ export default {
         app: "1200px",
       },
       boxShadow: {
-        soft: "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)",
+        soft: "var(--shadow)",
         card: "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
       },
       transitionDuration: {
@@ -80,6 +114,12 @@ export default {
       transitionTimingFunction: {
         tf: "cubic-bezier(0.16, 1, 0.3, 1)",
       },
+    },
+    screens: {
+      sm: "640px",
+      md: "768px",
+      lg: "1024px",
+      xl: "1280px",
     },
   },
   plugins: [],

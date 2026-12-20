@@ -83,6 +83,33 @@ export interface Setting {
   updated_at?: string
 }
 
+export interface MediaBackfillStatus {
+  total: number
+  pending: number
+  processing: number
+  downloaded: number
+  failed: number
+  unavailable: number
+  retry_scheduled: number
+  retryable: number
+}
+
+export interface MediaBackfillJob {
+  id: number
+  channel_id: number
+  post_message_id: number
+  status: string
+  attempts: number
+  max_attempts: number
+  error: string | null
+  run_after: string | null
+  lease_until: string | null
+  media_id: number | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
 export interface SyncJob {
   id: number
   channel_id: number | null
@@ -197,6 +224,17 @@ export const api = {
     const qs = status ? `?limit=${limit}&status=${status}` : `?limit=${limit}`
     return request<SyncJob[]>(`/sync/jobs${qs}`)
   },
+
+  // Media backfill
+  mediaBackfillStatus: () => request<MediaBackfillStatus>("/media/backfill/status"),
+  mediaBackfillJobs: (limit = 50) => {
+    const qs = `?limit=${limit}`
+    return request<MediaBackfillJob[]>(`/media/backfill/jobs${qs}`)
+  },
+  mediaBackfillTrigger: () =>
+    request<{ status: string; new_jobs: number; message: string }>("/media/backfill", {
+      method: "POST",
+    }),
 
   // Telegram
   telegramStatus: () => request<{ configured: boolean; authorized: boolean; needs_phone: boolean; needs_code: boolean; needs_password: boolean }>("/telegram/status"),

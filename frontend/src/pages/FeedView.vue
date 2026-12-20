@@ -1,218 +1,212 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue"
-import { api, type Channel, type Category } from "@/api/client"
-import { useFeedStore } from "@/stores/feed"
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { useRoute, useRouter } from "vue-router"
 import MessageCard from "@/components/MessageCard.vue"
-import Icon from "@/components/Icon.vue"
-import Button from "@/components/ui/Button.vue"
+import { useFeedStore } from "@/stores/feed"
+import { useToast } from "@/composables/useToast"
+import { useFeedShortcuts } from "@/composables/useFeedShortcuts"
+import { formatNumber } from "@/utils/format"
+import type { Post } from "@/api/client"
+
+type FeedFilter = "all" | "unread" | "bm"
 
 const feed = useFeedStore()
-const channels = ref<Channel[]>([])
-const categories = ref<Category[]>([])
-const loadingChannels = ref(false)
+const route = useRoute()
+const router = useRouter()
+const { show } = useToast()
+const sentinel = ref<HTMLElement | null>(null)
+const loadingMore = ref(false)
 
-const hasFilters = computed(
-  () => !!feed.search || feed.channel_id != null || feed.category_id != null || feed.is_read != null || feed.bookmarked != null,
-)
+const channelId = ref<number | undefined>()
+const routeFilter = ref<FeedFilter>("all")
 
-const activeAll = computed(() => !hasFilters.value)
-const activeUnread = computed(
-  () => feed.is_read === false && feed.bookmarked == null && feed.channel_id == null && feed.category_id == null && !feed.search,
-)
-const activeBookmarks = computed(
-  () => feed.bookmarked === true && feed.is_read == null && feed.channel_id == null && feed.category_id == null && !feed.search,
-)
-
-const activeFilters = computed(() => {
-  const list: { key: string; label: string; clear: () => void }[] = []
-  if (feed.search) list.push({ key: "search", label: `Search: ${feed.search}`, clear: () => { feed.search = ""; feed.applySearch() } })
-  if (feed.channel_id != null) {
-    const ch = channels.value.find((c) => c.id === feed.channel_id)
-    list.push({ key: "channel", label: ch?.title ?? `Channel ${feed.channel_id}`, clear: () => feed.setChannel(undefined) })
-  }
-  if (feed.category_id != null) {
-    const cat = categories.value.find((c) => c.id === feed.category_id)
-    list.push({ key: "category", label: cat?.name ?? `Category ${feed.category_id}`, clear: () => feed.setCategory(undefined) })
-  }
-  if (feed.is_read === false) list.push({ key: "unread", label: "Unread", clear: () => feed.setReadState(undefined) })
-  if (feed.bookmarked === true) list.push({ key: "bookmarks", label: "Bookmarks", clear: () => feed.setBookmarked(undefined) })
-  return list
+const activeFilter = computed<FeedFilter>(() => {
+  if (feed.bookmarked === true) return "bm"
+  if (feed.is_read === false) return "unread"
+  return "all"
 })
 
-function toggleSort() {
-  feed.setSort(feed.sort === "-sent_at" ? "sent_at" : "-sent_at")
+const countLabel = computed(() => {
+  if (feed.loading && !feed.items.length) return "در حال بارگذاری…"
+  return feed.total ? `${formatNumber(feed.total)} پست` : "پستی یافت نشد"
+})
+
+function resolveFilter(value: unknown): FeedFilter {
+  if (value === "unread" || value === "bm") return value
+  return "all"
 }
 
-async function loadMeta() {
-  loadingChannels.value = true
-  try {
-    const [ch, cats] = await Promise.all([api.channels(), api.categories()])
-    channels.value = ch
-    categories.value = cats
-  } catch {
-    // ignore; feed still loadable
-  } finally {
-    loadingChannels.value = false
+function resolveChannel(value: unknown): number | undefined {
+  const raw = Array.isArray(value) ? value[0] : value
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function storeMatches(channel: number | undefined, filter: FeedFilter) {
+  if (feed.channel_id !== channel) return false
+  if (filter === "all") return feed.is_read === undefined && feed.bookmarked === undefined
+  if (filter === "unread") return feed.is_read === false && feed.bookmarked === undefined
+  return feed.is_read === undefined && feed.bookmarked === true
+}
+
+let firstRun = true
+
+watch(
+  [() => route.query.channel, () => route.query.filter],
+  ([channel, filter]) => {
+    const nextChannel = resolveChannel(channel)
+    const nextFilter = resolveFilter(filter)
+    channelId.value = nextChannel
+    routeFilter.value = nextFilter
+    if (firstRun) {
+      firstRun = false
+      void feed.applyView(nextChannel, nextFilter)
+      return
+    }
+    if (storeMatches(nextChannel, nextFilter)) return
+    void feed.applyView(nextChannel, nextFilter)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => feed.pendingPostKey,
+  async (key) => {
+    if (!key) return
+    const element = await waitForPost(key)
+    if (element) {
+      element.scrollIntoView({ behavior: "smooth", block: "center" })
+      element.focus({ preventScroll: true })
+      feed.pendingPostKey = null
+      return
+    }
+    show("این پست در صفحهٔ فعلی یافت نشد")
+    feed.pendingPostKey = null
+  },
+)
+
+async function waitForPost(key: string, attempts = 20): Promise<HTMLElement | null> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    await nextTick()
+    const element = document.querySelector<HTMLElement>(`[data-feed-key="${CSS.escape(key)}"]`)
+    if (element) return element
+    await new Promise((resolve) => setTimeout(resolve, 150))
   }
+  return null
 }
 
-function onPage(delta: number) {
-  feed.page = Math.max(1, feed.page + delta)
-  feed.fetchFeed()
+async function applyFilter(filter: FeedFilter) {
+  await feed.applyView(channelId.value, filter)
+  const query: Record<string, string> = {}
+  if (channelId.value !== undefined) query.channel = String(channelId.value)
+  if (filter !== "all") query.filter = filter
+  await router.replace({ name: "feed", query })
 }
 
-function clearFilters() {
-  feed.resetFilters()
+function onBookmark(post: Post) {
+  show(post.is_bookmarked ? "از نشانها برداشته شد" : "نشان شد")
+  void feed.toggleBookmark(post)
+}
+
+function onRead(post: Post, isRead: boolean) {
+  void feed.markRead(post, isRead)
+}
+
+function onOpen(post: Post) {
+  if (post.tg_link) window.open(post.tg_link, "_blank", "noopener,noreferrer")
+}
+
+const shortcuts = useFeedShortcuts<Post>({
+  items: feed.items,
+  keyOf: (post) => `${post.channel_id}:${post.message_id}`,
+  onRead: (post) => onRead(post, !post.is_read),
+  onBookmark: (post) => onBookmark(post),
+  onOpen,
+})
+
+watch(
+  () => feed.items.length,
+  () => shortcuts.reset(),
+)
+
+let observer: IntersectionObserver | null = null
+
+async function loadMore() {
+  if (loadingMore.value || feed.loading || feed.page >= feed.pages) return
+  loadingMore.value = true
+  try {
+    await feed.loadMore()
+  } finally {
+    loadingMore.value = false
+  }
 }
 
 onMounted(() => {
-  loadMeta()
-  feed.fetchFeed()
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadMore()
+    },
+    { rootMargin: "240px" },
+  )
+  if (sentinel.value) observer.observe(sentinel.value)
+})
+
+watch(sentinel, (element) => {
+  if (element) observer?.observe(element)
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
 })
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-6xl p-4 sm:p-6">
-    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h2 class="text-xl font-semibold text-surface-100">Feed</h2>
-        <p class="text-sm text-surface-400">
-          {{ feed.loading ? "Loading…" : `${feed.total} posts` }}
-        </p>
+  <div class="feed-page">
+    <div class="bar">
+      <div class="seg" role="group" aria-label="فیلتر خوراک">
+        <button type="button" :class="{ on: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="applyFilter('all')">همه</button>
+        <button type="button" :class="{ on: activeFilter === 'unread' }" :aria-pressed="activeFilter === 'unread'" @click="applyFilter('unread')">خوانده‌نشده</button>
+        <button type="button" :class="{ on: activeFilter === 'bm' }" :aria-pressed="activeFilter === 'bm'" @click="applyFilter('bm')">نشان‌شده</button>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="inline-flex items-center rounded-full border border-surface-700 p-0.5" role="group" aria-label="Sort">
-          <button
-            type="button"
-            class="rounded-full px-2.5 py-1 text-xs transition-colors"
-            :class="feed.sort === '-sent_at' ? 'bg-surface-800 text-surface-100' : 'text-surface-400 hover:text-surface-200'"
-            @click="feed.setSort('-sent_at')"
-          >
-            Newest
-          </button>
-          <button
-            type="button"
-            class="rounded-full px-2.5 py-1 text-xs transition-colors"
-            :class="feed.sort === 'sent_at' ? 'bg-surface-800 text-surface-100' : 'text-surface-400 hover:text-surface-200'"
-            @click="feed.setSort('sent_at')"
-          >
-            Oldest
-          </button>
-        </div>
-        <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">Clear filters</Button>
-      </div>
+      <span class="count" aria-live="polite">{{ countLabel }}</span>
     </div>
 
-    <!-- Quick filters -->
-    <div class="mb-3 flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        class="rounded-full border px-3 py-1 text-xs transition-colors"
-        :class="activeAll ? 'border-accent bg-accent/15 text-accent' : 'border-surface-700 text-surface-300 hover:bg-surface-800'"
-        @click="feed.resetFilters()"
-      >
-        All
-      </button>
-      <button
-        type="button"
-        class="rounded-full border px-3 py-1 text-xs transition-colors"
-        :class="activeUnread ? 'border-accent bg-accent/15 text-accent' : 'border-surface-700 text-surface-300 hover:bg-surface-800'"
-        @click="feed.setReadState(false)"
-      >
-        Unread
-      </button>
-      <button
-        type="button"
-        class="rounded-full border px-3 py-1 text-xs transition-colors"
-        :class="activeBookmarks ? 'border-accent bg-accent/15 text-accent' : 'border-surface-700 text-surface-300 hover:bg-surface-800'"
-        @click="feed.setBookmarked(true)"
-      >
-        Bookmarks
-      </button>
+    <div v-if="feed.loading && !feed.items.length" class="feed-skeletons" aria-busy="true">
+      <div v-for="n in 3" :key="n" class="skeleton"></div>
     </div>
 
-    <!-- Active filter chips -->
-    <div v-if="activeFilters.length" class="mb-3 flex flex-wrap items-center gap-2">
-      <span class="text-xs text-surface-500">Active filters:</span>
-      <span
-        v-for="f in activeFilters"
-        :key="f.key"
-        class="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-accent"
-      >
-        {{ f.label }}
-        <button
-          type="button"
-          class="grid h-4 w-4 place-items-center rounded-full hover:bg-accent/20"
-          :aria-label="`Remove ${f.label}`"
-          @click="f.clear"
-        >
-          <Icon name="close" :size="11" />
-        </button>
-      </span>
+    <div v-else-if="feed.error" class="empty" role="alert">
+      <h3>خطا در بارگذاری خوراک</h3>
+      <p>{{ feed.error }}</p>
+      <button class="go" style="max-width:240px;margin-inline:auto" type="button" @click="feed.fetchFeed()">تلاش دوباره</button>
     </div>
 
-    <!-- Channel filter -->
-    <div v-if="channels.length" class="mb-2 flex flex-wrap items-center gap-2">
-      <span class="w-full text-[11px] font-semibold uppercase tracking-wide text-surface-500">Channels</span>
-      <button
-        v-for="ch in channels"
-        :key="ch.id"
-        type="button"
-        class="max-w-full truncate rounded-full border px-3 py-1 text-xs transition-colors"
-        :class="feed.channel_id === ch.id ? 'border-accent bg-accent/15 text-accent' : 'border-surface-700 text-surface-300 hover:bg-surface-800'"
-        @click="feed.setChannel(feed.channel_id === ch.id ? undefined : ch.id)"
-      >
-        {{ ch.title }}
-      </button>
+    <div v-else-if="!feed.items.length" class="empty">
+<h3>{{ activeFilter === 'bm' ? 'هنوز هیچ پستی نشان‌شده نیست' : activeFilter === 'unread' ? 'همهٔ پستها خوانده شده‌اند' : 'خوراک خالی است' }}</h3>
+      <p>
+        {{ activeFilter === 'all' ? 'کانال‌ها را اضافه کنید یا همگام‌سازی را اجرا کنید تا پیام‌ها اینجا نمایش داده شوند.' : 'فیلتر فعلی نتیجه‌ای ندارد.' }}
+      </p>
+      <button v-if="activeFilter !== 'all'" class="go" style="max-width:240px;margin-inline:auto" type="button" @click="applyFilter('all')">حذف فیلترها</button>
+      <RouterLink v-else to="/channels" class="go" style="max-width:240px;margin-inline:auto">افزودن کانال</RouterLink>
     </div>
 
-    <!-- Category filter -->
-    <div v-if="categories.length" class="mb-4 flex flex-wrap items-center gap-2">
-      <span class="w-full text-[11px] font-semibold uppercase tracking-wide text-surface-500">Categories</span>
-      <button
-        v-for="cat in categories"
-        :key="cat.id"
-        type="button"
-        class="max-w-full truncate rounded-full border px-3 py-1 text-xs transition-colors"
-        :class="feed.category_id === cat.id ? 'border-accent bg-accent/15 text-accent' : 'border-surface-700 text-surface-300 hover:bg-surface-800'"
-        @click="feed.setCategory(feed.category_id === cat.id ? undefined : cat.id)"
-      >
-        {{ cat.name }}
-      </button>
-    </div>
-
-    <div v-if="feed.error" class="mb-4 rounded-card border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-      {{ feed.error }}
-    </div>
-
-    <div v-if="feed.loading && !feed.items.length" class="space-y-4">
-      <div v-for="n in 5" :key="n" class="h-40 animate-pulse rounded-card border border-surface-800 bg-surface-900"></div>
-    </div>
-
-    <div v-else-if="!feed.items.length && !feed.loading" class="rounded-card border border-dashed border-surface-700 p-12 text-center">
-      <div class="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-800 text-surface-400">
-        <Icon name="feed" :size="24" />
-      </div>
-      <div class="mt-3 font-medium text-surface-200">No posts found</div>
-      <div class="mt-1 text-sm text-surface-400">Add and sync a channel to see messages here.</div>
-    </div>
-
-    <div v-else class="space-y-4">
+    <div v-else class="feed-list">
       <MessageCard
         v-for="post in feed.items"
         :key="`${post.channel_id}:${post.message_id}`"
         :post="post"
-        @bookmark="feed.toggleBookmark"
-        @read="feed.markRead"
+        @bookmark="onBookmark"
+        @read="onRead"
       />
     </div>
 
-    <div v-if="feed.pages > 1" class="mt-6 flex items-center justify-center gap-3">
-      <Button variant="outline" size="sm" :disabled="feed.page <= 1" @click="onPage(-1)">Previous</Button>
-      <span class="text-sm text-surface-400">Page {{ feed.page }} / {{ feed.pages }}</span>
-      <Button variant="outline" size="sm" :disabled="feed.page >= feed.pages" @click="onPage(1)">Next</Button>
+    <div v-if="feed.items.length" class="feed-more-area">
+      <div v-if="feed.page < feed.pages" ref="sentinel" class="sentinel" aria-hidden="true"></div>
+      <div v-if="loadingMore" class="feed-skeletons" aria-busy="true">
+        <div v-for="n in 3" :key="n" class="skeleton"></div>
+      </div>
+      <button v-else-if="feed.page < feed.pages" class="feed-more" type="button" @click="loadMore">نمایش بیشتر</button>
+      <p v-else class="feed-end">همهٔ پستها را دیدید</p>
     </div>
-
-    <p v-if="loadingChannels" class="mt-4 text-center text-xs text-surface-500">Loading channels…</p>
   </div>
 </template>

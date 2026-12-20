@@ -129,7 +129,7 @@ const showApiFields = computed(() => step.value === "credentials" && !configured
 </script>
 
 <template>
-  <div class="min-h-screen bg-surface-950 px-4 py-8">
+  <div class="py-8">
     <div class="mx-auto w-full max-w-md">
       <div class="mb-8 text-center">
         <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-dark text-white shadow-lg shadow-accent/30">

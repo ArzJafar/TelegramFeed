@@ -1,5 +1,6 @@
-"""Media endpoints: secure media delivery."""
+"""Media endpoints: secure media delivery and historical media backfill."""
 
+import logging
 import mimetypes
 from pathlib import Path
 
@@ -8,12 +9,20 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.media import Media
+from app.models.sync_job import SyncJob
+from app.services.media_backfill_service import MediaBackfillService
+from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/media", tags=["media"])
+logger = logging.getLogger("telegramfeed.media")
+
+# MIME types that must never be rendered inline in the browser (execution risk).
+# They are served as a download attachment so they cannot execute in-page.
+DANGEROUS_INLINE_MIMES = {"image/svg+xml", "text/html"}
 
 
 def _resolve_safe_path(root: Path, relative: str) -> Path:
@@ -55,9 +64,91 @@ async def get_media(
         )
 
     mime = media.mime_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    # Serve dangerous types as a download attachment so they cannot execute
+    # in the browser (HTML/SVG execution risk).
+    disposition = "attachment" if mime in DANGEROUS_INLINE_MIMES else "inline"
     return FileResponse(
         path=path,
         media_type=mime,
-        content_disposition_type="inline",
+        content_disposition_type=disposition,
         filename=media.original_name or path.name,
     )
+
+
+@router.post("/backfill", tags=["media"])
+async def trigger_media_backfill(
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(require_admin),
+):
+    """Discover historical posts missing media links and create backfill jobs.
+
+    Idempotent: existing jobs for the same post are not duplicated.
+    Does not reset channel sync cursors or perform a destructive resync.
+    A SyncJob (mode=media_backfill) is enqueued so the worker processes jobs.
+    """
+    service = MediaBackfillService(session)
+    created = await service.discover_needing_backfill(limit=500)
+
+    # Enqueue a worker job to process the discovered backfill jobs.
+    sync_service = SyncService(session)
+    existing = await session.execute(
+        select(SyncJob)
+        .where(
+            SyncJob.mode == "media_backfill",
+            SyncJob.status.in_(["pending", "running"]),
+        )
+        .limit(1)
+    )
+    if existing.scalar_one_or_none() is None:
+        await sync_service.request_sync(None, mode="media_backfill")
+
+    logger.info(
+        "Manual media backfill triggered by user %s: %d new job(s)",
+        getattr(current_user, "id", None),
+        created,
+    )
+    return {
+        "status": "queued",
+        "new_jobs": created,
+        "message": f"{created} media backfill job(s) created",
+    }
+
+
+@router.get("/backfill/status", tags=["media"])
+async def media_backfill_status(
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Return media backfill statistics by job state."""
+    service = MediaBackfillService(session)
+    stats = await service.get_stats()
+    return stats
+
+
+@router.get("/backfill/jobs", tags=["media"])
+async def media_backfill_jobs(
+    limit: int = 50,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Return recent media backfill jobs."""
+    service = MediaBackfillService(session)
+    jobs = await service.get_recent_jobs(limit=limit)
+    return [
+        {
+            "id": job.id,
+            "channel_id": job.channel_id,
+            "post_message_id": job.post_message_id,
+            "status": job.status,
+            "attempts": job.attempts,
+            "max_attempts": job.max_attempts,
+            "error": job.error,
+            "run_after": job.run_after,
+            "lease_until": job.lease_until,
+            "media_id": job.media_id,
+            "created_at": job.created_at,
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+        }
+        for job in jobs
+    ]

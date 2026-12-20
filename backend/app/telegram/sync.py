@@ -152,6 +152,12 @@ class SyncService:
                     # handle media upsert reference
                     if media_data and media_data.get("file_id"):
                         await self._upsert_media_reference(existing, media_data, channel.id)
+                        await self._ensure_media_file(
+                            existing,
+                            media_data,
+                            channel.id,
+                            telegram_identity=channel.username or channel.telegram_id,
+                        )
 
                 # Periodic flush to avoid huge transaction
                 if fetched % 50 == 0:
@@ -209,7 +215,7 @@ class SyncService:
         }
 
     async def _upsert_media_reference(self, post: Post, data: dict, channel_id: int) -> None:
-        media = await self.session.get(Media, data["file_id"])
+        media = await self._get_media_by_file_id(data["file_id"])
         if media is None:
             media = Media(
                 file_id=data["file_id"],
@@ -221,6 +227,11 @@ class SyncService:
             self.session.add(media)
             await self.session.flush()
         post.media_file_id = media.id
+
+    async def _get_media_by_file_id(self, file_id: str) -> Optional[Media]:
+        """Look up a Media record by its Telegram file_id (unique), not by PK."""
+        result = await self.session.execute(select(Media).where(Media.file_id == file_id))
+        return result.scalar_one_or_none()
 
     async def _ensure_media_file(
         self, post: Post, data: dict, channel_id: int, telegram_identity: Optional[str] = None
