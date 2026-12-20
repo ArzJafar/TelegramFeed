@@ -47,13 +47,14 @@
   --muted: #677089;
   --line: #E0E5EF;
   --accent: #3D5AFE;
+  --accent-hover: #5547C7;
   --accent-soft: #E6EAFF;
   --mark: #F0A500;
   --ok: #12997A;
   --shadow: 0 1px 2px rgba(20,26,44,.05),0 8px 24px -12px rgba(20,26,44,.12);
 
   /* Dark theme — applied via [data-theme=dark] */
-  /* [data-theme=dark] { --bg: #0E1325; --surface: #161C33; --surface2: #1C2340; --ink: #E8EBF8; --muted: #8B94B3; --line: #263650; --accent: #7B90FF; --accent-soft: #252E5E; --mark: #FFBE3D; --ok: #3FD3A9; } */
+  /* [data-theme=dark] { --bg: #0E1325; --surface: #161C33; --surface2: #1C2340; --ink: #E8EBF8; --muted: #8B94B3; --line: #262E4E; --accent: #7B90FF; --accent-soft: #252E5E; --mark: #FFBE3D; --ok: #3FD3A9; --accent-hover: #9A8CFF; } */
 
 /* ---- Typography ---- */
   --tf-font-sans: "Vazirmatn", "Inter", "system-ui", "sans-serif";

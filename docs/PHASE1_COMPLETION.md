@@ -42,8 +42,11 @@ Modified: `index.html`, `App.vue`, `main.ts`, `styles.css`, `tailwind.config.js`
 
 Deleted: `components/Sidebar.vue`, `components/TopBar.vue` (replaced by the shell versions).
 
-Local-only (not committed): `scripts/ui-check.mjs`, `scripts/ui-functional.mjs`, `shots/`
-(the scripts contain a dev credential), `tmp tf.css`, and the gitignored mockup HTML.
+Committed: `scripts/ui-check.mjs`, `scripts/ui-functional.mjs` (read `TF_USERNAME`/`TF_PASSWORD`
+from the environment; require `playwright-core`) and `shots/`.
+
+Removed at the user's request: the temporary mockup HTML and the `tmp tf.css` reference; the
+mockup deletion is included here and the tmp directory is not tracked.
 
 ## Verification
 

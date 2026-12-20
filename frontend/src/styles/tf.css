@@ -123,7 +123,6 @@ dialog::backdrop{background:rgba(10,14,30,.55);backdrop-filter:blur(4px)}
 .pal-loading{padding:0 22px 14px;color:var(--muted);font-size:12px}
 .digest-note{color:var(--muted);font-size:12px;margin-top:8px}
 .feed-list{display:flex;flex-direction:column;gap:12px}
-.feed-list{display:flex;flex-direction:column;gap:12px}
 [data-feed-card]{scroll-margin-block:96px}
 [data-feed-card][data-focus="true"]{outline:2px solid var(--accent-soft);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow)}
 .feed-end{text-align:center;color:var(--muted);font-size:13px;padding:18px 0 4px}
