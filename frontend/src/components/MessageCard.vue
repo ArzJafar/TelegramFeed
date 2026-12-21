@@ -33,6 +33,13 @@ const sizeKb = (post: Post): string => {
   return `${Math.max(0, Math.round(post.media.size_bytes / 1024))} KB`
 }
 
+const imageAspect = (post: Post): string | undefined => {
+  const w = post.media?.width
+  const h = post.media?.height
+  if (w && h) return `${w / h}`
+  return undefined
+}
+
 const duration = (post: Post): string => {
   const s = post.media?.duration_sec
   if (s == null) return ""
@@ -61,7 +68,7 @@ const hasText = computed(() => Boolean(props.post.content && props.post.content.
 const mediaError = ref<string | null>(null)
 
 const lightboxOpen = ref(false)
-const lightboxItems = ref<{ src: string; alt: string; title?: string }[]>([])
+const lightboxItems = ref<{ src: string; alt: string; title?: string; type?: string }[]>([])
 const lightboxIndex = ref(0)
 
 function openInTelegram() {
@@ -71,7 +78,9 @@ function openInTelegram() {
 function openLightbox() {
   if (!props.post.media?.file_id) return
   mediaError.value = null
-  lightboxItems.value = [{ src: mediaUrl(props.post), alt: props.post.media.original_name || "image", title: props.post.media.original_name ?? undefined }]
+  const mime = props.post.media.mime_type || ""
+  const type = mime.startsWith("video") ? "video" : "image"
+  lightboxItems.value = [{ src: mediaUrl(props.post), alt: props.post.media.original_name || "media", title: props.post.media.original_name ?? undefined, type }]
   lightboxIndex.value = 0
   lightboxOpen.value = true
 }
@@ -183,6 +192,9 @@ function onAudioError() {
             <img
               :src="mediaUrl(post)"
               :alt="post.media.original_name || 'image'"
+              :width="post.media?.width ?? undefined"
+              :height="post.media?.height ?? undefined"
+              :style="{ aspectRatio: imageAspect(post) }"
               class="max-h-[28rem] w-full object-cover"
               loading="lazy"
               decoding="async"
@@ -196,6 +208,15 @@ function onAudioError() {
 
         <!-- Video -->
         <div v-else-if="isVideo(post)" class="relative">
+          <button
+            type="button"
+            class="absolute top-2 end-2 h-8 w-8 place-items-center rounded-full bg-black/40 text-surface-200 hover:bg-black/60 transition-colors"
+            :aria-label="`Enlarge video: ${post.media.original_name || 'video'}`"
+            title="Enlarge video"
+            @click="openLightbox"
+          >
+            <Icon name="external" :size="16" />
+          </button>
           <video
             :src="mediaUrl(post)"
             class="max-h-[28rem] w-full bg-surface-950"

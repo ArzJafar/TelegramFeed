@@ -7,6 +7,7 @@ duplicate prevention, edited-message updates, grouped media, and FloodWait.
 
 import asyncio
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -279,7 +280,13 @@ class SyncService:
             media_dir.mkdir(parents=True, exist_ok=True)
             ext = (mime.split("/")[-1] or "bin")[:10]
             dest = media_dir / f"{data['message_id']}.{ext}"
-            await client.download_media(msg.media, file=str(dest))
+            tmp_dest = media_dir / f".{data['message_id']}.{ext}.tmp"
+            try:
+                await client.download_media(msg.media, file=str(tmp_dest))
+                os.replace(tmp_dest, dest)
+            except Exception:
+                tmp_dest.unlink(missing_ok=True)
+                raise
             size = dest.stat().st_size if dest.exists() else 0
             if size > settings.media_max_size_mb * 1024 * 1024:
                 # Too large: remove and skip storing

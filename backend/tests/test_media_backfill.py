@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from app import models  # noqa: F401  (register all models with Base)
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.logging import setup_logging
 from app.main import app
@@ -261,7 +262,12 @@ async def test_process_job_download_success(client, tmp_path):
                 "duration_sec": None,
             },
         ):
-            mock_client.download_media = AsyncMock()
+
+            async def _download(media, file):
+                Path(file).parent.mkdir(parents=True, exist_ok=True)
+                Path(file).write_bytes(b"fake-image")
+
+            mock_client.download_media = _download
             async with Session() as session:
                 _, channel = await _seed_admin_and_channel(session)
                 post = await _make_post(session, channel.id, 1, media_type="photo")
@@ -1196,6 +1202,86 @@ async def test_process_job_dangerous_mime_not_downloaded_worker(client):
 
         assert state == "unavailable"
         mock_client.download_media.assert_not_awaited()
+
+
+# ------------------------------------------------------------------
+# New: retry backoff with jitter
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_backoff_seconds_range_and_jitter(client):
+    """Backoff is exponential with jitter, clamped to the configured max."""
+    _c, Session, _ = client
+    async with Session() as session:
+        svc = MediaBackfillService(session)
+
+        # attempts=1: base=5, jitter in [0,5] -> result in [5,10]
+        results = [svc._backoff_seconds(1) for _ in range(50)]
+        assert all(5 <= r <= 10 for r in results)
+        assert len(set(results)) > 1  # jitter produces variation
+
+        # attempts=5: base=5, 5*2^4=80, jitter in [0,80] -> result in [80,160]
+        results = [svc._backoff_seconds(5) for _ in range(50)]
+        assert all(80 <= r <= 160 for r in results)
+
+        # attempts large -> clamped to cap (3600) plus jitter, never above cap
+        results = [svc._backoff_seconds(100) for _ in range(20)]
+        assert all(r <= get_settings().media_backoff_max_seconds for r in results)
+
+
+# ------------------------------------------------------------------
+# New: media metadata endpoint
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_media_metadata_endpoint(client):
+    _c, Session, _ = client
+    async with Session() as session:
+        channel = Channel(
+            telegram_id=-1001,
+            title="Tech Channel",
+            username="tech",
+            url="https://t.me/tech",
+        )
+        session.add(channel)
+        await session.flush()
+        media = Media(
+            file_id="meta-file",
+            original_name="photo.png",
+            mime_type="image/png",
+            size_bytes=1234,
+            storage_path="channel/1.png",
+            width=100,
+            height=100,
+            channel_id=channel.id,
+        )
+        session.add(media)
+        await session.commit()
+
+    # No auth -> 401
+    r = await _c.get("/api/v1/media/meta-file/meta")
+    assert r.status_code == 401
+
+    # Auth as admin (no user exists yet, so setup succeeds)
+    r = await _c.post("/api/v1/auth/setup", json={"username": "admin", "password": "supersecret1"})
+    assert r.status_code == 201
+
+    r = await _c.get("/api/v1/media/meta-file/meta")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["file_id"] == "meta-file"
+    assert body["original_name"] == "photo.png"
+    assert body["mime_type"] == "image/png"
+    assert body["size_bytes"] == 1234
+    assert body["width"] == 100
+    assert body["height"] == 100
+    # Internal storage path must not be exposed
+    assert "storage_path" not in body
+
+    r = await _c.get("/api/v1/media/does-not-exist/meta")
+    assert r.status_code == 404
 
 
 # ------------------------------------------------------------------

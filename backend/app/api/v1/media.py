@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.media import Media
 from app.models.sync_job import SyncJob
+from app.schemas.media import MediaDTO
 from app.services.media_backfill_service import MediaBackfillService
 from app.services.sync_service import SyncService
 
@@ -72,6 +73,33 @@ async def get_media(
         media_type=mime,
         content_disposition_type=disposition,
         filename=media.original_name or path.name,
+    )
+
+
+@router.get("/{file_id}/meta", response_model=MediaDTO, tags=["media"])
+async def get_media_meta(
+    file_id: str,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Return public media metadata without exposing the internal storage path."""
+    settings = get_settings()
+    if not settings.media_enabled:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Media disabled")
+
+    result = await session.execute(select(Media).where(Media.file_id == file_id))
+    media = result.scalar_one_or_none()
+    if not media:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found")
+
+    return MediaDTO(
+        file_id=media.file_id,
+        original_name=media.original_name,
+        mime_type=media.mime_type,
+        size_bytes=media.size_bytes,
+        width=media.width,
+        height=media.height,
+        duration_sec=media.duration_sec,
     )
 
 

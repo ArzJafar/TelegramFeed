@@ -3,6 +3,7 @@
 from functools import lru_cache
 from typing import Optional
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +42,16 @@ class Settings(BaseSettings):
     media_max_size_mb: int = 50
     media_retention_days: Optional[int] = None
 
+    # Media download concurrency (bounded; 1 = sequential, safest for self-hosted).
+    media_download_concurrency: int = 1
+
+    # Historical media recovery / backfill settings.
+    media_backfill_batch_size: int = 200
+    media_backfill_max_attempts: int = 5
+    media_backoff_base_seconds: int = 5
+    media_backoff_max_seconds: int = 3600
+    media_backfill_discovery_interval_seconds: int = 600
+
     # Security / iframe
     trusted_embed_origins: str = ""  # comma-separated origins
     cors_origins: str = ""  # comma-separated origins
@@ -56,6 +67,26 @@ class Settings(BaseSettings):
         if not self.trusted_embed_origins:
             return []
         return [o.strip() for o in self.trusted_embed_origins.split(",") if o.strip()]
+
+    @model_validator(mode="after")
+    def _validate_media_settings(self) -> "Settings":
+        if self.media_max_size_mb <= 0:
+            raise ValueError("MEDIA_MAX_SIZE_MB must be greater than 0")
+        if self.media_download_concurrency < 1:
+            raise ValueError("MEDIA_DOWNLOAD_CONCURRENCY must be at least 1")
+        if self.media_backfill_batch_size < 1:
+            raise ValueError("MEDIA_BACKFILL_BATCH_SIZE must be at least 1")
+        if self.media_backfill_max_attempts < 1:
+            raise ValueError("MEDIA_BACKFILL_MAX_ATTEMPTS must be at least 1")
+        if self.media_backoff_base_seconds < 1:
+            raise ValueError("MEDIA_BACKOFF_BASE_SECONDS must be at least 1")
+        if self.media_backoff_max_seconds < self.media_backoff_base_seconds:
+            raise ValueError("MEDIA_BACKOFF_MAX_SECONDS must be >= MEDIA_BACKOFF_BASE_SECONDS")
+        if self.media_backfill_discovery_interval_seconds < 60:
+            raise ValueError("MEDIA_BACKFILL_DISCOVERY_INTERVAL_SECONDS must be at least 60")
+        if not self.media_root:
+            raise ValueError("MEDIA_ROOT must not be empty")
+        return self
 
 
 @lru_cache(maxsize=1)

@@ -4,11 +4,11 @@ import Icon from "@/components/Icon.vue"
 
 const props = defineProps<{
   open: boolean
-  items: { src: string; alt: string; title?: string }[]
+  items: { src: string; alt: string; title?: string; type?: string }[]
   index: number
 }>() as {
   open: boolean
-  items: { src: string; alt: string; title?: string }[]
+  items: { src: string; alt: string; title?: string; type?: string }[]
   index: number
 }
 
@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
           <p class="text-sm">Unable to load media</p>
         </div>
         <img
-          v-else-if="currentItem"
+          v-else-if="currentItem && currentItem.type !== 'video'"
           :src="currentItem.src"
           :alt="currentItem.alt"
           class="max-h-[85vh] max-w-[90vw] object-contain rounded-lg shadow-2xl"
@@ -122,6 +122,17 @@ onBeforeUnmount(() => {
           @load="handleImgLoad"
           @error="handleImgError"
         />
+        <video
+          v-else-if="currentItem"
+          :src="currentItem.src"
+          :alt="currentItem.alt"
+          class="max-h-[85vh] max-w-[90vw] object-contain rounded-lg shadow-2xl"
+          controls
+          preload="metadata"
+          :class="{ animate: loading }"
+          @loadeddata="handleImgLoad"
+          @error="handleImgError"
+        ></video>
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center bg-black/80 rounded-lg">
           <span class="text-xs text-surface-400 animate-pulse">Loading…</span>
         </div>
