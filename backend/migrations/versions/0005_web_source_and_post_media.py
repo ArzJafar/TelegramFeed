@@ -47,9 +47,7 @@ def upgrade() -> None:
            OR COALESCE(url, '') LIKE '%/c/%'
         """
     )
-    op.create_check_constraint(
-        "ck_channels_source", "channels", "source IN ('web', 'mtproto')"
-    )
+    op.create_check_constraint("ck_channels_source", "channels", "source IN ('web', 'mtproto')")
 
     op.add_column("media", sa.Column("source_url", sa.String(2048), nullable=True))
 
