@@ -29,6 +29,8 @@ class Media(Base):
     mime_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # Remote origin URL for web-sourced media (used to retry failed downloads).
+    source_url: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
     sha256: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
     width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

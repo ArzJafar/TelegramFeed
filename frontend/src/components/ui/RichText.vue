@@ -17,8 +17,11 @@ const html = ref("")
 
 // Allow-list of safe HTML elements Telegram messages may contain.
 const ALLOWED_TAGS = new Set([
-  "p", "br", "b", "strong", "i", "em", "u", "a", "code", "pre",
+  "p", "br", "b", "strong", "i", "em", "u", "s", "del", "a", "code", "pre",
   "blockquote", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
+])
+const DROP_CONTENT_TAGS = new Set([
+  "script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript",
 ])
 
 const ALLOWED_ATTRS = new Set(["href", "title", "rel", "target"])
@@ -33,14 +36,17 @@ function sanitize(raw: string): string {
   }
   const walker = document.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
   const nodesToRemove: Node[] = []
+  const nodesToUnwrap: Node[] = []
   let node: Node | null = walker.nextNode()
   while (node) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as Element
       const tag = el.tagName.toLowerCase()
-      if (!ALLOWED_TAGS.has(tag)) {
-        // Unwrap allowed-but-unknown inline content: keep text children.
+      if (DROP_CONTENT_TAGS.has(tag)) {
         nodesToRemove.push(el)
+      } else if (!ALLOWED_TAGS.has(tag)) {
+        // Unwrap unknown inline elements (e.g. <span>, <tg-spoiler>) so their text survives.
+        nodesToUnwrap.push(el)
       } else {
         // Strip disallowed attributes.
         for (const attr of Array.from(el.attributes)) {
@@ -69,6 +75,14 @@ function sanitize(raw: string): string {
       }
     }
     node = walker.nextNode()
+  }
+  for (const n of nodesToUnwrap) {
+    const parent = n.parentNode
+    if (!parent) continue
+    while (n.firstChild) {
+      parent.insertBefore(n.firstChild, n)
+    }
+    parent.removeChild(n)
   }
   for (const n of nodesToRemove) {
     n.parentNode?.removeChild(n)

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from telethon import errors
 
 from app.core.config import get_settings
@@ -25,6 +25,7 @@ from app.models.sync_state import SynchronizationState
 from app.services.channel_service import ChannelService
 from app.telegram.client import telegram_client
 from app.telegram.message_normalizer import normalize_message
+from app.tgfeed.sync import reconcile_web_channels
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -350,15 +351,56 @@ class SyncService:
         await self.session.commit()
 
     async def reconcile_all(self, limit_per_channel: int = 200) -> dict:
-        """Reconcile all enabled channels (re-fetch recent window to catch missed edits/deletes)."""
+        """Reconcile all enabled channels, dispatching by channel.source.
+
+        MTProto channels continue through Telethon. Web channels use the tgfeed
+        RSS path, with bounded concurrency (<=3) and isolated failures.
+        """
         result = await self.session.execute(select(Channel).where(Channel.is_enabled.is_(True)))
         channels = result.scalars().all()
         total_inserted = 0
         total_updated = 0
-        for channel in channels:
+
+        mtproto_channels = [
+            channel
+            for channel in channels
+            if (getattr(channel, "source", None) or "mtproto") != "web"
+        ]
+        web_channels = [channel for channel in channels if channel.source == "web"]
+
+        for channel in mtproto_channels:
             stats = await self.sync_channel(channel, limit=limit_per_channel)
             total_inserted += stats.get("inserted", 0)
             total_updated += stats.get("updated", 0)
+
+        if web_channels:
+            bind = self.session.bind
+            can_use_separate_sessions = isinstance(bind, AsyncEngine)
+            if can_use_separate_sessions and bind.dialect.name == "sqlite":
+                db_name = getattr(bind.url, "database", None)
+                if not db_name or db_name == ":memory:":
+                    can_use_separate_sessions = False
+            if can_use_separate_sessions:
+                factory = async_sessionmaker(bind, class_=AsyncSession, expire_on_commit=False)
+                stats_list = await reconcile_web_channels(
+                    factory,
+                    [channel.id for channel in web_channels],
+                    limit_per_channel=limit_per_channel,
+                )
+            else:
+                from app.tgfeed.sync import WebSyncService
+
+                stats_list = []
+                for channel in web_channels:
+                    stats_list.append(
+                        await WebSyncService(self.session).sync_channel(
+                            channel, limit=limit_per_channel
+                        )
+                    )
+            for stats in stats_list:
+                total_inserted += stats.get("inserted", 0)
+                total_updated += stats.get("updated", 0)
+
         return {
             "channels": len(channels),
             "inserted": total_inserted,

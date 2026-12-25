@@ -33,6 +33,7 @@ export interface Channel {
   last_sync_error: string | null
   synced_message_id: number | null
   avatar_url: string | null
+  source?: string
 }
 
 export interface Media {
@@ -54,6 +55,8 @@ export interface Post {
   content_preview: string
   media_type: string | null
   media: Media | null
+  media_items?: Media[]
+  media_list?: Media[]
   views: number
   forwards: number
   replies: number
@@ -65,6 +68,7 @@ export interface Post {
     title: string
     username: string | null
     category_name: string | null
+    source?: string | null
   }
 }
 

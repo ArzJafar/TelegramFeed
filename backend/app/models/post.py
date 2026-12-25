@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from app.models.bookmark import Bookmark
     from app.models.channel import Channel
     from app.models.media import Media
+    from app.models.post_media import PostMedia
     from app.models.reading_state import ReadingState
 
 
@@ -64,6 +65,11 @@ class Post(Base):
     channel: Mapped["Channel"] = relationship(back_populates="posts")
     media_ref: Mapped[Optional["Media"]] = relationship(
         back_populates="posts", foreign_keys=[media_file_id]
+    )
+    media_items: Mapped[list["PostMedia"]] = relationship(
+        back_populates="post",
+        cascade="all, delete-orphan",
+        order_by="PostMedia.position",
     )
     reading_states: Mapped[list["ReadingState"]] = relationship(
         back_populates="post", cascade="all, delete-orphan"

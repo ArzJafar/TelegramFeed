@@ -49,6 +49,12 @@ class Channel(Base):
     last_sync_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     synced_message_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    # "web" (public preview via tgfeed) or "mtproto" (Telethon, incl. private/invite channels).
+    # Defaults to mtproto for backwards compatibility with direct ORM usage; the channel
+    # service sets "web" explicitly for new public channels.
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="mtproto", server_default="web"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

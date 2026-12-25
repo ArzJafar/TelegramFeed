@@ -7,10 +7,14 @@ does not install them.
 
 ## Repository layout
 
-- `backend/` — FastAPI API, Telethon worker, Alembic, tests (`backend/tests`).
+- `backend/` — FastAPI API, tgfeed web-sync/Telethon worker, Alembic, tests (`backend/tests`).
+- `vendor/tgfeed/` — unmodified upstream tgfeed sidecar (git submodule, pinned commit).
 - `frontend/` — Vue 3 + TypeScript + Vite + Tailwind app.
 - `docs/` — architecture, audit, decisions, and phase documentation.
 - `docker-compose.yml`, `Dockerfile`(s), `setup.sh`, and the `telegramfeed` management CLI.
+
+After cloning, initialize the sidecar submodule: `git submodule update --init --recursive`. Never edit
+files inside `vendor/tgfeed`; TelegramFeed integrates with it over its HTTP API only.
 
 ## Backend setup
 
@@ -61,7 +65,9 @@ Useful scripts:
 ## Tests and checks
 
 Backend (set `TEST_DATABASE_URL` and `DATABASE_URL` to a PostgreSQL test database for real-PG
-tests; the backup/restore test also needs `pg_dump`/`pg_restore`/`psql`):
+tests; the backup/restore test also needs `pg_dump`/`pg_restore`/`psql`). Offline tgfeed tests use
+`backend/tests/fixtures/linuxor.xml` and mocked HTTP/CDN responses, so they do not require Docker
+or network access:
 
 ```sh
 cd backend

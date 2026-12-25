@@ -2,11 +2,12 @@
 
 ## 1. Overview
 
-TelegramFeed is a self-hosted Telegram news reader with three runtime services deployed via Docker Compose:
+TelegramFeed is a self-hosted Telegram news reader with four runtime services deployed via Docker Compose:
 
 1. **API** — FastAPI backend (REST API, authentication, feed, search, channel/category management, media delivery).
-2. **Worker** — background Telegram synchronization process (Telethon client, sync, reconciliation, media download).
-3. **Database** — PostgreSQL (users, channels, categories, posts, media, bookmarks, read state, sync state, settings, audit).
+2. **Worker** — background synchronization process: public channels via the tgfeed sidecar, private/MTProto channels via Telethon; posts/media upsert, reconciliation, media download.
+3. **tgfeed** — unmodified upstream Go sidecar (vendored git submodule at `vendor/tgfeed`) exposing public-channel web preview as RSS/JSON over HTTP inside the Compose network only.
+4. **Database** — PostgreSQL (users, channels, categories, posts, post_media, media, bookmarks, read state, sync state, settings, audit).
 
 The frontend (Vue 3 + TypeScript + Vite + Tailwind) is built statically and served by the API (or a reverse proxy) as static files.
 
@@ -41,21 +42,35 @@ The frontend (Vue 3 + TypeScript + Vite + Tailwind) is built statically and serv
         v
   +-----v------+
   |  Worker    |
-  | (Telethon) |
   |            |
-  | - Sync     |
-  | - Reconcile|
+  | - web sync |
+  | - mtproto  |
+  | - reconcile|
   | - Media DL |
-  +------------+
-        |
-        | Telegram session file (volume)
-        v
+  +--+------+--+
+     |      |
+     |      +--------------------------+
+     |                                 | HTTP (internal network)
+     | Telegram session (volume)       v
+     |                          +-------------+
+     |                          |   tgfeed    |
+     |                          | (Go, :8080) |  no published host port
+     |                          +------+------+
+     |                                 | HTTPS (public web preview)
+     |                                 v
+     |                          +-------------+
+     |                          | t.me / CDN  |
+     |                          +-------------+
+     v
   +-------------------+
   |   Telegram API    |
-  |  (MTProto, public |
-  |   channels only)  |
+  | (MTProto, private |
+  |  channels only)   |
   +-------------------+
 ```
+
+Public channels (`source = "web"`) need no Telegram account/session; private/invite channels
+(`source = "mtproto"`) use Telethon when API credentials are configured.
 
 ## 2. Component Responsibilities
 
@@ -72,18 +87,21 @@ The frontend (Vue 3 + TypeScript + Vite + Tailwind) is built statically and serv
 - Serves frontend static files.
 - OpenAPI docs at `/docs` (development only / guarded in production).
 
-### Worker (Telegram sync)
-- Long-running Telethon client with a persistent session file.
-- Initial channel history sync (configurable depth).
-- Continuous incremental sync (from last synced message ID).
-- Periodic reconciliation to recover missed messages.
-- Duplicate prevention (`channel_id`, `message_id`).
-- Edited-message updates; deleted-message marking where supported.
-- Grouped media handling (`grouped_id`).
-- FloodWait handling with exponential backoff; connection recovery.
-- Lazy media download on first view (or per media policy).
-- Sync state tracking per channel (last sync time, status, errors).
+### Worker (sync)
+- Dispatches each channel based on `channels.source`.
+- **Web path** (`source = "web"`): calls `GET {TGFEED_URL}/telegram/channel/{username}?format=rss&cache_ttl=0` with `httpx` (`trust_env=False`), parses RSS with `defusedxml`, allow-list sanitizes post HTML, fills `content_norm`, upserts posts by `(channel_id, message_id)`, and downloads gallery photos from Telegram CDN hosts into `MEDIA_ROOT`. It never imports or touches the Telethon client or credentials. Concurrency is bounded (≤3) with error isolation and backoff so one failing channel does not block others.
+- **MTProto path** (`source = "mtproto"`): long-running Telethon client with a persistent session file, configurable history sync, incremental updates, edit detection, grouped media, FloodWait handling, and media backfill.
+- Periodic reconciliation dispatches web channels through the web path and MTProto channels through Telethon.
+- Existing read/bookmark state, views/forwards/replies, and dropped posts are preserved across web syncs; `is_edited` is set only when content/links actually change.
+- Sync state tracking per channel (last sync time, status, errors); web failures record a visible `last_sync_error` and recover on a later sync.
 - Only ONE process holds the Telegram connection at a time (worker owns it; API does not open Telethon).
+
+### tgfeed (public web preview)
+- Built unmodified from the pinned `vendor/tgfeed` submodule; runs as `65534:65534`, internal port `8080`, no host port mapping.
+- Exposes `GET /telegram/channel/{username}?format=rss&cache_ttl=0` (and JSON) by reading Telegram's public web preview.
+- `UNSUPPORTED_MESSAGE_HTML` is configured to `<p>TGFEED_UNSUPPORTED</p>`; TelegramFeed converts that marker into a short "open in Telegram" note with a link while keeping the post.
+- Errors from tgfeed (e.g. HTTP 500) are returned as JSON `{"error": ...}` and surfaced by the worker.
+- Upstream limit: ~20 newest posts per fetch, no pagination or media backfill for older pages.
 
 ### Database (PostgreSQL)
 - All application data (see docs/DATABASE_SCHEMA.md).
@@ -115,29 +133,36 @@ Scheduler/interval trigger
         v
   Worker selects enabled channels due for sync
         |
+        +---- source == "web" --------------------------------+
+        |                                                      |
+        |  GET tgfeed /telegram/channel/{user}?format=rss      |
+        |  parse defusedxml, extract trailing image-gallery    |
+        |  sanitize HTML allowlist -> content/content_norm     |
+        |  download CDN photos (HTTPS-only allowlist) ->       |
+        |    media + post_media (retry failed on next sync)    |
+        |  upsert posts by (channel_id, message_id)            |
+        |  log possible gap if no id <= synced_message_id      |
+        |  bound concurrency <=3; error isolation per channel  |
+        |                                                      |
+        +---- source == "mtproto" ----------------------------+
+        |                                                      |
+        |  Telethon get_entity -> metadata upsert              |
+        |  Telethon iter_messages(min_id=last_synced_id, N)    |
+        |  normalize grouped media, content, timestamps        |
+        |  upsert posts + media links + reading_state          |
+        |  FloodWait backoff; continue to next channel         |
         v
-  For each channel (one at a time, rate-limited):
-        |
-        v
-  Telethon get_entity(channel)  -->  channel metadata upsert
-        |
-        v
-  Telethon iter_messages(min_id=last_synced_id, limit=N)
-        |
-        v
-  Normalize messages (grouped_id, content, media, timestamps)
-        |
-        v
-  Upsert posts + reading_state rows (INSERT ... ON CONFLICT)
-        |
-        v
-  Update channel sync_state (last_sync_at, status, error)
-        |
-        v
-  Backoff if FloodWait; continue to next channel
+  Update channel sync state (last_sync_at, status, error)
 ```
 
-Only the worker talks to Telegram. The API triggers syncs via an endpoint that enqueues a job or sets a `sync_requested` flag the worker polls.
+Only the worker talks to tgfeed/Telegram. The API triggers syncs via an endpoint that enqueues a job
+the worker polls. Sync jobs record `pending -> running -> ok|error/failed` with errors visible on
+the channel and in the UI.
+
+Public-channel limits: tgfeed returns only the newest ~20 posts (no pagination). `sync_history_limit`
+does not apply to web channels; after downtime or a busy period older posts may be skipped and the
+worker logs a `possible gap` warning. A fork of tgfeed could add a `before=` parameter (scraper URL,
+request parameters, cache key) to page backward; TelegramFeed keeps the submodule unmodified.
 
 ### 3.2 Feed read (API-driven)
 
@@ -198,26 +223,34 @@ backend/app/
   core/         config, security, logging, exceptions
   models/       SQLAlchemy ORM models
   schemas/      Pydantic request/response schemas
-  services/     business logic (feed, search, sync, media, auth)
+  services/     business logic (feed, search, sync, media, auth, media backfill)
   repositories/ data access (DB queries, transaction boundaries)
-  telegram/     Telethon client wrapper, session mgmt, message normalization
-  worker/       sync scheduler, job execution, reconciliation
+  telegram/     Telethon/MTProto client wrapper, session mgmt, message normalization
+  tgfeed/       tgfeed HTTP client, RSS parser/sanitizer, CDN photo downloader, web sync
+  worker/       sync scheduler, job execution, dispatch, reconciliation
 ```
 
 Telegram-specific logic lives in `backend/app/telegram/` and `backend/app/worker/`, never leaking into feed presentation or API response building.
 
-## 5. Source-provider abstraction (future)
+## 5. Source-provider abstraction
 
-The feed/service layer is designed around a `Post` domain model with source metadata (`source_type = 'telegram'`). Adding RSS/web later requires a new provider implementation behind the same service interface, without rewriting the feed architecture. MVP implements only the Telegram provider.
+The feed/service layer is built around a `Post` domain model with per-channel `source` metadata.
+`web` (public web preview via tgfeed) and `mtproto` (Telethon, private/invite and legacy channels)
+are implemented behind the same `SyncService` stats contract and `(channel_id, message_id)` identity.
+Public channels default to `web`; existing channels with posts stay `mtproto` after migration 0005;
+private/invite links remain `mtproto`. Posts can carry an ordered `post_media` list (albums/galleries)
+while the legacy `posts.media_file_id` pointer is retained.
 
 ## 6. Deployment Architecture
 
 ```
 docker-compose.yml services:
 
+  tgfeed:    build ./vendor/tgfeed (unmodified submodule), user 65534:65534, internal :8080, healthcheck, no ports
   db:        postgres:16-alpine, volume db_data
-  api:       backend Dockerfile, depends_on db (healthy), volume media + session
-  worker:    backend Dockerfile (worker entrypoint), depends_on db (healthy) + api (started), volume media + session
+  migrate:   backend Dockerfile entrypoint, runs alembic upgrade head
+  api:       backend Dockerfile, depends_on db (healthy) + migrate, volume media + session
+  worker:    backend Dockerfile (worker entrypoint), depends_on db + migrate + api + tgfeed, volume media + session, HTTPS_PROXY passthrough
 
 Network: internal `telegramfeed` network; only api exposes a port (reverse proxy fronts it).
 
@@ -238,18 +271,24 @@ Migrations run as a one-shot command or in the API lifespan before serving.
 - API sets restrictive CSP, `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`.
 - Cookies: `HttpOnly`, `SameSite=Lax` (standalone) or `None; Secure` (cross-site iframe, explicit trusted origins only).
 - All user input validated via Pydantic; media scanned by MIME/type, path traversal blocked.
+- tgfeed HTML is sanitized server-side with a small allowlist (http/https links only, unknown tags
+  unwrapped so text survives). Web photos are only downloaded from allowlisted HTTPS Telegram CDN
+  hosts (`*.telesco.pe`, `*.telegram-cdn.org`, `*.cdn-telegram.org`), redirects are re-validated,
+  size limits are enforced while streaming, files are verified by image magic bytes, and they are
+  served locally through the API (no hotlinking; CSP `img-src 'self'`).
+- tgfeed has no published host port and no internet-facing role.
 - No credentials, tokens, or phone numbers in logs.
 
 ## 8. Why This Architecture (vs references)
 
 - **vs TG Reader:** Adds auth, categories, background worker, PostgreSQL FTS/trigram search, bookmarks, media policy, iframe support, Alembic migrations. Keeps the proven FastAPI + SQLAlchemy async + Telethon + PostgreSQL core and `(channel_id, message_id)` identity.
 - **vs TGFeed:** Replaces SQLite + per-channel tables + custom TCP daemon with PostgreSQL + Alembic + in-process worker; no custom RPC.
-- **vs Telegram RSS:** Uses MTProto/Telethon instead of fragile `t.me/s/` scraping; supports full history, edits, media download, auth.
+- **vs Telegram RSS:** Integrates the unmodified tgfeed sidecar for public-channel reading with no Telegram credentials, while retaining optional Telethon/MTProto for private channels and full-history workflows; imposes the same newest-page limits transparently.
 - **vs TG Archiver:** Avoids AGPL-3.0 and the 8-service stack (Redis, SeaweedFS, listener/processor/api/frontend/Caddy); keeps API + worker + Postgres only, local-disk media.
 
 ## 9. Operational Characteristics
 
 - Single Linux server; no Kubernetes.
-- Three containers; backups = database dump + media volume + session file.
-- Upgrade = pull new image + run migrations + restart.
+- Four containers (tgfeed, db, api, worker); backups = database dump + media volume + session file + `.env`.
+- Upgrade = initialize submodule if needed + rebuild images (including tgfeed) + run migrations + restart.
 - Structured JSON logs to stdout (Docker-friendly).

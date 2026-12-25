@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
+import { RouterLink } from "vue-router"
 import { api, type Channel, type Category } from "@/api/client"
 import Card from "@/components/ui/Card.vue"
 import Button from "@/components/ui/Button.vue"
@@ -93,11 +94,15 @@ onMounted(load)
     <header class="mb-6">
       <h1 class="text-2xl font-semibold text-surface-100">Channels</h1>
       <p class="mt-1 text-sm text-surface-400">Manage the Telegram channels and categories in your feed.</p>
+      <p class="mt-2 text-xs text-surface-500">
+        Public channels are read through the public Telegram web preview (no Telegram account needed).
+        Private channels and invite links need <RouterLink :to="{ name: 'telegram-setup' }" class="text-accent hover:underline">Telegram Setup (private channels only)</RouterLink>.
+      </p>
     </header>
 
     <Card bordered class="mb-6">
       <div class="text-sm font-medium text-surface-100">Add a public channel</div>
-      <p class="mt-1 text-xs text-surface-400">Use a @username or a t.me link.</p>
+      <p class="mt-1 text-xs text-surface-400">Use a @username or a t.me link (for example @linuxor or https://t.me/linuxor). Public channels work without API_ID/API_HASH.</p>
       <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Input v-model="username" label="Username or URL" placeholder="@channel" />
         <div class="space-y-1">
@@ -113,6 +118,7 @@ onMounted(load)
         </div>
       </div>
       <p v-if="error" role="alert" class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</p>
+      <p class="mt-2 text-xs text-surface-500">Web preview sync fetches the latest ~20 posts per run and does not backfill full history or apply the history limit.</p>
     </Card>
 
     <div v-if="loading" class="space-y-3">
@@ -139,6 +145,9 @@ onMounted(load)
             <Badge :variant="ch.is_enabled ? 'success' : 'default'" size="sm">
               {{ ch.is_enabled ? "enabled" : "disabled" }}
             </Badge>
+            <Badge variant="default" size="sm">
+              {{ ch.source === "mtproto" ? "Telegram (private)" : "Public web" }}
+            </Badge>
             <Badge
               v-if="ch.last_sync_status"
               :variant="ch.last_sync_status === 'ok' ? 'success' : 'warning'"
@@ -150,8 +159,13 @@ onMounted(load)
           <div class="mt-1 text-xs text-surface-400">
             <span v-if="ch.category_name">{{ ch.category_name }} · </span>
             last sync: {{ ch.last_sync_at ? new Date(ch.last_sync_at).toLocaleString() : "never" }}
-            <span v-if="ch.last_sync_error" class="ml-2 text-red-300">{{ ch.last_sync_error }}</span>
           </div>
+          <p v-if="ch.last_sync_error" role="alert" class="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            Sync error: {{ ch.last_sync_error }}
+          </p>
+          <p v-if="ch.source !== 'mtproto'" class="mt-1 text-xs text-surface-500">
+            Public web preview: ~20 newest posts per sync; history limit does not apply.
+          </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" :loading="syncingId === ch.id" @click="sync(ch)">Sync</Button>

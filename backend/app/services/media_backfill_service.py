@@ -117,6 +117,7 @@ class MediaBackfillService:
             select(Post.channel_id, Post.message_id)
             .where(Post.media_type.is_not(None))
             .where(Post.media_file_id.is_(None))
+            .where(Post.channel_id.not_in(select(Channel.id).where(Channel.source == "web")))
             .where(~existing_job)
             .order_by(Post.sent_at.asc())
         )
@@ -302,6 +303,11 @@ class MediaBackfillService:
         channel = await self.session.get(Channel, job.channel_id)
         if channel is None:
             await self._mark_terminal(job, STATE_UNAVAILABLE, "channel not found")
+            return STATE_UNAVAILABLE
+        if getattr(channel, "source", None) == "web":
+            await self._mark_terminal(
+                job, STATE_UNAVAILABLE, "web channel photos are handled by tgfeed sync"
+            )
             return STATE_UNAVAILABLE
 
         # Telegram identity for resolving the channel.

@@ -39,7 +39,8 @@ S_BUILD="Building application images..."
 S_DB_START="Starting PostgreSQL..."
 S_DB_WAIT="Waiting for PostgreSQL readiness..."
 S_MIGRATE="Applying database migrations..."
-S_SERVICES="Starting API and Worker..."
+S_SERVICES="Starting tgfeed, API and Worker..."
+S_TGFEED_WAIT="Verifying tgfeed readiness..."
 S_API_WAIT="Verifying API readiness..."
 S_WORKER_WAIT="Verifying Worker status..."
 S_DONE="Installation complete."
@@ -62,7 +63,7 @@ S_RECOVERY="Recovery: restore a valid .env from backup, or run: ./telegramfeed u
 S_URL="Application URL: http://localhost:%s"
 S_WIZARD_URL="Telegram Setup Wizard: http://localhost:%s/telegram-setup"
 S_ADMIN="Create the administrator account: ./telegramfeed admin create  (or open the Setup Wizard after logging in)"
-S_TG="Telegram setup: ./telegramfeed telegram setup  (API ID/Hash from https://my.telegram.org/apps)"
+S_TG="Telegram setup (optional, private channels only): ./telegramfeed telegram setup  (API ID/Hash from https://my.telegram.org/apps)"
 S_MGMT="Manage: ./telegramfeed status | logs | backup | restore | doctor | update"
 S_BACKUP="Backup: ./telegramfeed backup"
 S_RESTART="Start again: ./telegramfeed start"
@@ -238,6 +239,21 @@ check_project_consistency() {
   log "$S_PROJECT: OK"
 }
 
+check_submodules() {
+  # The tgfeed sidecar is vendored as a git submodule and built from ./vendor/tgfeed.
+  if [[ ! -f vendor/tgfeed/Dockerfile || ! -f vendor/tgfeed/go.mod ]]; then
+    if have git && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      log "Initializing git submodules (vendor/tgfeed)..."
+      git submodule update --init --recursive >/dev/null 2>&1 || \
+        die "Failed to initialize git submodules. Run: git submodule update --init --recursive"
+    fi
+  fi
+  if [[ ! -f vendor/tgfeed/Dockerfile || ! -f vendor/tgfeed/go.mod ]]; then
+    die "tgfeed submodule is missing at vendor/tgfeed. Clone with: git clone --recurse-submodules <repo>  (or run: git submodule update --init --recursive)"
+  fi
+  log "tgfeed submodule: present"
+}
+
 preflight() {
   step "$S_PREFLIGHT"
   check_os_arch
@@ -250,6 +266,7 @@ preflight() {
   check_ports
   check_compose_validity
   check_project_consistency
+  check_submodules
   log "Prerequisites OK."
 }
 
@@ -365,6 +382,12 @@ SESSION_COOKIE_SAMESITE=Lax
 
 SYNC_INTERVAL_SECONDS=300
 SYNC_HISTORY_LIMIT=200
+
+# Public channels via the internal tgfeed sidecar (no host port published).
+TGFEED_URL=http://tgfeed:8080
+# Optional HTTP(S) proxy for tgfeed and worker CDN downloads. If the proxy runs
+# on the host, use host.docker.internal (or the host gateway IP), NOT 127.0.0.1.
+HTTPS_PROXY=
 EOF
   chmod 600 .env
   log "$S_ENV_CREATED"
@@ -421,6 +444,19 @@ run_migrations() {
   log "Database migrations applied."
 }
 
+wait_for_tgfeed() {
+  step "$S_TGFEED_WAIT"
+  local i
+  for i in $(seq 1 60); do
+    if compose exec -T tgfeed nc -z 127.0.0.1 8080 >/dev/null 2>&1; then
+      log "tgfeed is ready (internal port 8080)."
+      return 0
+    fi
+    sleep 2
+  done
+  die "tgfeed did not become ready in time. Check: ./telegramfeed logs tgfeed"
+}
+
 wait_for_api() {
   step "$S_API_WAIT"
   local api_port="${API_PORT:-$API_PORT_DEFAULT}"
@@ -461,7 +497,8 @@ up_stack() {
   run_migrations
 
   step "$S_SERVICES"
-  compose up -d api worker >/dev/null 2>&1 || compose up -d api worker || die "Failed to start API and Worker."
+  compose up -d tgfeed api worker >/dev/null 2>&1 || compose up -d tgfeed api worker || die "Failed to start tgfeed, API and Worker."
+  wait_for_tgfeed
   wait_for_api
   verify_worker
 }

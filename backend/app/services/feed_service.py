@@ -11,6 +11,7 @@ from app.models.category import Category
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.post import Post
+from app.models.post_media import PostMedia
 from app.models.reading_state import ReadingState
 
 
@@ -107,10 +108,24 @@ class FeedService:
 
         # media for posts (safe DTO: no internal storage_path)
         media_file_ids = {p.media_file_id for p in posts if p.media_file_id}
+        post_media_map: dict[tuple[int, int], list[int]] = {}
+        if channel_ids:
+            pm_result = await self.session.execute(
+                select(PostMedia)
+                .where(PostMedia.channel_id.in_(channel_ids))
+                .order_by(PostMedia.channel_id, PostMedia.message_id, PostMedia.position.asc())
+            )
+            for link in pm_result.scalars().all():
+                post_media_map.setdefault((link.channel_id, link.message_id), []).append(
+                    link.media_id
+                )
+        all_media_ids = set(media_file_ids)
+        for ids in post_media_map.values():
+            all_media_ids.update(ids)
         media_map = {}
-        if media_file_ids:
+        if all_media_ids:
             media_result = await self.session.execute(
-                select(Media).where(Media.id.in_(media_file_ids))
+                select(Media).where(Media.id.in_(all_media_ids))
             )
             media_map = {m.id: m for m in media_result.scalars().all()}
 
@@ -132,18 +147,31 @@ class FeedService:
         items = []
         for p in posts:
             ch = channels.get(p.channel_id)
-            media = media_map.get(p.media_file_id) if p.media_file_id else None
-            media_dto = None
-            if media is not None:
-                media_dto = {
-                    "file_id": media.file_id,
-                    "original_name": media.original_name,
-                    "mime_type": media.mime_type,
-                    "size_bytes": media.size_bytes or 0,
-                    "width": media.width,
-                    "height": media.height,
-                    "duration_sec": media.duration_sec,
+
+            def _to_dto(m):
+                if m is None:
+                    return None
+                return {
+                    "file_id": m.file_id,
+                    "original_name": m.original_name,
+                    "mime_type": m.mime_type,
+                    "size_bytes": m.size_bytes or 0,
+                    "width": m.width,
+                    "height": m.height,
+                    "duration_sec": m.duration_sec,
                 }
+
+            media = media_map.get(p.media_file_id) if p.media_file_id else None
+            media_dto = _to_dto(media)
+            ordered_media = [
+                dto
+                for mid in post_media_map.get((p.channel_id, p.message_id), [])
+                if (dto := _to_dto(media_map.get(mid))) is not None
+            ]
+            if not ordered_media and media_dto is not None:
+                ordered_media = [media_dto]
+            if media_dto is None and ordered_media:
+                media_dto = ordered_media[0]
             items.append(
                 {
                     "channel_id": p.channel_id,
@@ -154,6 +182,8 @@ class FeedService:
                     "content_preview": p.content[:200],
                     "media_type": p.media_type,
                     "media": media_dto,
+                    "media_items": ordered_media,
+                    "media_list": ordered_media,
                     "views": p.views,
                     "forwards": p.forwards,
                     "replies": p.replies,
@@ -165,6 +195,7 @@ class FeedService:
                         "title": ch.title if ch else "",
                         "username": ch.username if ch else None,
                         "category_name": category_names.get(ch.category_id) if ch else None,
+                        "source": ch.source if ch else None,
                     },
                 }
             )

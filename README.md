@@ -88,11 +88,16 @@ the GitHub repository for the latest commit.
 
 Implemented features (verified against the source code):
 
-- **Public Telegram channel management** — add channels by username, `t.me/`, or `t.me/s/` links;
-  the worker resolves each channel via Telethon and stores its Telegram ID, title, username, and URL.
+- **Public Telegram channel management** — add public channels by username, `t.me/`, or `t.me/s/`
+  links without any Telegram account or `API_ID`/`API_HASH`. The worker reads them through the
+  bundled **tgfeed** sidecar (public web preview) and downloads post photos locally.
+- **Private channel support (optional)** — private/invite links can still be followed through
+  Telethon/MTProto after configuring Telegram credentials in the optional Setup Wizard.
 - **Channel organization** — categories with names and slugs; channels can be assigned to a category.
-- **Message synchronization** — background worker (Telethon) polls channels, backfills history,
-  detects edited messages, prevents duplicates, and handles Telegram FloodWait with retry/backoff.
+- **Message synchronization** — background worker polls channels. Public channels use tgfeed
+  (same newest ~20 posts per sync, galleries/albums preserved, server-side HTML sanitization,
+  idempotent upserts, photo retry on next sync). MTProto channels continue to use Telethon with
+  history backfill, edit detection, FloodWait handling, and media recovery.
 - **Message search** — full-text search over normalized content (including Persian), with pagination
   and filters (channel, category, date range, read/unread, bookmarked).
 - **Media support** — media files are downloaded and stored locally; served with validated MIME types
@@ -105,13 +110,14 @@ Implemented features (verified against the source code):
   /api/v1/media/backfill` remains available for manual admin-triggered recovery).
 - **Bookmarks** — bookmark and unbookmark individual posts.
 - **Read/unread state** — mark posts as read or unread; persisted per user.
-- **Telegram authentication** — web-based Setup Wizard (API ID/Hash, phone, verification code,
-  optional 2FA) plus interactive terminal login (`telegramfeed telegram connect`).
+- **Telegram authentication (optional, private channels only)** — web-based Setup Wizard (API
+  ID/Hash, phone, verification code, optional 2FA) plus interactive terminal login
+  (`telegramfeed telegram connect`). Public channels do not require this.
 - **Administrator management** — first-admin creation (guarded: only allowed when no users exist),
   login/logout, password reset.
 - **Web-based setup** — `/telegram-setup` wizard in the browser after administrator login.
-- **Docker deployment** — single `docker compose` stack: API + worker + PostgreSQL; one installer
-  command (`./setup.sh`).
+- **Docker deployment** — single `docker compose` stack: tgfeed sidecar + API + worker + PostgreSQL;
+  one installer command (`./setup.sh`).
 - **API** — FastAPI backend at `/api/v1` with health, auth, channels, categories, feed, search,
   posts, media, sync, settings, and Telegram endpoints; OpenAPI docs at `/docs` (disabled in
   production).
@@ -137,7 +143,8 @@ Implemented features (verified against the source code):
 | Database driver | asyncpg | 0.29 | Async PostgreSQL driver |
 | ORM | SQLAlchemy | 2.0 | Async ORM and models |
 | Migrations | Alembic | 1.13 | Schema migrations |
-| Telegram client | Telethon | 1.40 | MTProto client for sync/login |
+| Telegram client | Telethon | 1.40 | Optional MTProto client for private channels/login |
+| Public channel reader | tgfeed (vendored submodule) | v1.2.6 | Internal RSS sidecar for public web preview |
 | Password hashing | bcrypt | 4.1 | Password storage |
 | Frontend framework | Vue | 3.5 | Single-page application |
 | Frontend language | TypeScript | 5.6 | Typed frontend |
@@ -175,22 +182,29 @@ https://docs.docker.com/engine/install/linux-postinstall/
 The installer generates a mode-`600` `.env` automatically, so you never need to edit secret files.
 
 ```bash
-git clone https://github.com/ArzJafar/TelegramFeed.git
+git clone --recurse-submodules https://github.com/ArzJafar/TelegramFeed.git
 cd TelegramFeed
 chmod +x setup.sh telegramfeed
 ./setup.sh
 ```
 
+If you already cloned without submodules, initialize the vendored tgfeed sidecar before building:
+
+```bash
+git submodule update --init --recursive
+```
+
 ### What the installer does automatically
 
 1. Checks prerequisites (OS/arch, Docker CLI, Docker daemon, Docker Compose v2, Docker access
-   permissions, utilities, disk space, ports, Compose validity).
+   permissions, utilities, disk space, ports, Compose validity) and initializes the `vendor/tgfeed`
+   git submodule if needed.
 2. Generates `.env` with strong random secrets (permissions `600`) — secrets are never printed and
-   `.env` is never committed.
-3. Builds the application images.
+   `.env` is never committed. `API_ID`/`API_HASH` may stay empty for public channels.
+3. Builds the application and tgfeed images (BuildKit is used by tgfeed's Dockerfile).
 4. Starts PostgreSQL, waits for readiness, and applies database migrations.
-5. Starts the API and Worker, waits for API readiness.
-6. Prints the application URL, Telegram Setup Wizard URL, and management instructions.
+5. Starts tgfeed, API, and Worker, verifies tgfeed on its internal port and waits for API readiness.
+6. Prints the application URL, optional Telegram Setup Wizard URL, and management instructions.
 
 ### First-time setup through the web interface
 
@@ -198,18 +212,21 @@ After `./setup.sh` completes:
 
 1. Open `http://localhost:8000` (port is `API_PORT` in `.env`, default `8000`).
 2. Create the administrator account (or run `./telegramfeed admin create`).
-3. Log in, then open `http://localhost:8000/telegram-setup` (Telegram Setup Wizard).
-4. Enter your Telegram API ID and API Hash (from https://my.telegram.org/apps).
-5. Enter your phone number (with country code, e.g. `+989123456789`).
-6. Enter the verification code Telegram sends; enter your 2FA password if required.
-7. Click "Continue to Channels" — you can now add public channels and synchronize them.
+3. Log in, open **Channels**, and add a public channel such as `@linuxor` or
+   `https://t.me/linuxor`. No Telegram credentials are needed. Wait for the worker sync to finish;
+   the feed then shows posts and locally stored photos/albums.
+4. **Optional — private channels only:** open `http://localhost:8000/telegram-setup`, enter your
+   Telegram API ID and API Hash (from https://my.telegram.org/apps), then phone number and
+   verification code (plus 2FA password if required). Private/invite links still use Telethon.
 
-API credentials are saved to `.env` (mode `600`) and are never shown in logs, API responses, or
-browser storage. The administrator setup endpoint is guarded: once a user exists, it returns 403, so
-an initialized installation cannot be taken over through the setup endpoint.
+API credentials are saved in the application database / `.env` (mode `600`) and are never shown in
+logs, API responses, or browser storage. The administrator setup endpoint is guarded: once a user
+exists, it returns 403, so an initialized installation cannot be taken over through the setup
+endpoint.
 
-The API binds only to the published compose port (`8000` by default). PostgreSQL is **not** exposed
-to the host or the LAN.
+The API binds only to the published compose port (`8000` by default). PostgreSQL and the tgfeed
+sidecar are **not** exposed to the host or the LAN; tgfeed's port `8080` is internal to the Compose
+network only.
 
 ---
 
@@ -224,8 +241,8 @@ by Docker Compose for interpolation and by the application at runtime.
 | `POSTGRES_PASSWORD` | PostgreSQL password | yes | generated | Treat as a secret |
 | `POSTGRES_DB` | PostgreSQL database name | yes | `telegramfeed` | — |
 | `API_PORT` | Host port for the API | no | `8000` | — |
-| `API_ID` | Telegram API ID (my.telegram.org) | no | (empty) | Required for sync |
-| `API_HASH` | Telegram API Hash (my.telegram.org) | no | (empty) | Required for sync; never logged |
+| `API_ID` | Telegram API ID (my.telegram.org) | no | (empty) | Optional; only needed for private MTProto channels |
+| `API_HASH` | Telegram API Hash (my.telegram.org) | no | (empty) | Optional; only needed for private MTProto channels; never logged |
 | `SESSION_NAME` | Telethon session name | no | `telegramfeed_session` | — |
 | `SECRET_KEY` | Session signing key | yes | generated | Treat as a secret; 64+ chars |
 | `DATABASE_URL` | SQLAlchemy asyncpg URL | yes | generated | Contains password; URL-encoded |
@@ -240,10 +257,39 @@ by Docker Compose for interpolation and by the application at runtime.
 | `MEDIA_ROOT` | Media storage path in container | no | `/data/media` | — |
 | `SESSION_PATH` | Telegram session path in container | no | `/data/session` | — |
 | `SYNC_INTERVAL_SECONDS` | Auto-sync interval in seconds | no | `300` | — |
-| `SYNC_HISTORY_LIMIT` | Max messages per channel per sync | no | `200` | — |
+| `SYNC_HISTORY_LIMIT` | Max messages per channel per MTProto sync | no | `200` | Not used by public web channels |
+| `TGFEED_URL` | Internal tgfeed service URL | no | `http://tgfeed:8080` | Never publish tgfeed to the host; do not use host `127.0.0.1` |
+| `HTTPS_PROXY` | Proxy for tgfeed (`t.me`) and worker CDN photo downloads | no | (empty) | Optional; if the proxy runs on the host use `host.docker.internal` (or the host gateway IP), **not** `127.0.0.1` |
 
 Database passwords are URL-encoded in `DATABASE_URL` so special characters are handled safely.
 Never print or commit `.env` values.
+
+### Public channels through tgfeed (architecture and known limits)
+
+Public channels (`channels.source = "web"`) are fetched from the unmodified vendored **tgfeed**
+sidecar at `GET {TGFEED_URL}/telegram/channel/{username}?format=rss&cache_ttl=0`. The sidecar is built
+from `./vendor/tgfeed` and pinned as a git submodule; TelegramFeed never patches files inside it.
+The RSS response is parsed with `defusedxml`, HTML is allow-list sanitized on the server before
+storage, album photos are downloaded from Telegram CDN hosts into `MEDIA_ROOT` (no hotlinking, CSP
+`img-src 'self'`), and stored under deterministic `web:{channel}:{message}:{position}` media IDs.
+Failed photo downloads keep the post and are retried on the next sync; existing posts are upserted
+by `(channel_id, message_id)` without resetting read/bookmark state.
+
+Known limits of the public web preview (tgfeed returns only the newest page of posts):
+
+- **~20 newest posts per request; no pagination.** History starts with the newest ~20 posts and
+  grows as new posts arrive. `sync_history_limit` does not apply to web channels.
+- **Possible gaps after downtime or a busy period.** If a fetch contains no message ID at or below
+  the stored `synced_message_id`, the worker logs a `possible gap` warning; it cannot fetch the
+  missed page through tgfeed's current API.
+- **No historical media backfill for web channels.** The Telegram media backfill service skips
+  `source = "web"`; missing web photos retry automatically during the next web sync.
+- **Private channels are not available** through tgfeed; use the optional Telethon/MTProto path.
+
+A small upstream improvement in a tgfeed fork (not done here, since tgfeed is kept unmodified) would
+be a `before=` query parameter: add the before-message-id to tgfeed's scraper URL/request parameters
+for the web preview page, include it in the channel cache key, and expose it from the REST
+endpoint; TelegramFeed could then page backward through older web-preview messages and close gaps.
 
 ---
 
@@ -258,9 +304,9 @@ explicitly requested.
 | `./telegramfeed stop` | Stop all services (data preserved) |
 | `./telegramfeed restart` | Restart services; recreates containers to apply changed `.env` |
 | `./telegramfeed status` | Show version, containers, API health, DB, migration revision, Telegram state |
-| `./telegramfeed logs [service]` | Show recent logs (api, worker, db, migrate) |
+| `./telegramfeed logs [service]` | Show recent logs (api, worker, tgfeed, db, migrate) |
 | `./telegramfeed doctor` | Run diagnostics (Docker, Compose, `.env`, health, DB, migration, volumes, ports) |
-| `./telegramfeed update` | Rebuild images, apply migrations, recreate API/Worker; volumes preserved |
+| `./telegramfeed update` | Initialize submodule if needed, rebuild images (incl. tgfeed), apply migrations, recreate tgfeed/API/Worker; volumes preserved |
 | `./telegramfeed backup [file]` | Create encrypted-restricted backup (DB + media + session + config; mode 600) |
 | `./telegramfeed restore <file>` | Restore from backup (requires `YES` confirmation; safety backup created) |
 | `./telegramfeed telegram setup` | Save Telegram API ID/Hash to `.env` |
@@ -396,6 +442,9 @@ The original backup archive is never deleted.
 
 ### Backend
 
+Clone with submodules (or run `git submodule update --init --recursive` once) before building the
+Docker stack; backend unit tests themselves run offline and do not need the sidecar running.
+
 ```bash
 cd backend
 # Create a virtual environment and install dependencies
@@ -413,7 +462,8 @@ ruff format --check
 ```
 
 Backend tests run against SQLite (no PostgreSQL required) and cover health/readiness, CSP, API
-flows, models, message normalization, and media path safety.
+flows, models, message normalization, media path safety, tgfeed RSS parsing (including the real
+`linuxor.xml` sample), sanitization, web sync idempotency/retries, and photo download security.
 
 ### Frontend
 
@@ -471,13 +521,17 @@ docker compose up -d --build
 ```
 
 The backend Dockerfile is multi-stage: it builds the Vue frontend and serves the static `dist`
-from the same API container.
+from the same API container. The `tgfeed` service is built from `./vendor/tgfeed` and stays internal
+to the Compose network (no published port).
 
 ---
 
 ## 13. Testing
 
 ### Backend
+
+Clone with submodules (or run `git submodule update --init --recursive` once) before building the
+Docker stack; backend unit tests themselves run offline and do not need the sidecar running.
 
 ```bash
 cd backend
@@ -518,8 +572,12 @@ cd ../frontend && npm run lint
 | Database not ready | PostgreSQL still starting | `./telegramfeed logs db`; wait and retry |
 | Migration failed | Schema conflict | `./telegramfeed doctor`; restore from backup if needed |
 | API not ready | API container failing | `./telegramfeed logs api` |
-| Telegram not authorized | API_ID/API_HASH not set or login incomplete | `./telegramfeed telegram setup` then `./telegramfeed telegram connect` |
-| Worker sync errors | Telegram rate limit (FloodWait) | Wait; worker retries with backoff; check `./telegramfeed logs worker` |
+| Public channel shows sync error | tgfeed outage, upstream t.me failure, invalid/private username, or empty feed | Check `./telegramfeed logs tgfeed` and `./telegramfeed logs worker`; verify the username; errors recover automatically on a later sync |
+| Public channel has only newest ~20 posts | tgfeed web preview has no pagination | Expected limit; older posts become available as new sync windows arrive |
+| tgfeed container not built / submodule missing | Repo cloned without submodules | `git submodule update --init --recursive`, then `./telegramfeed update` |
+| tgfeed cannot reach t.me through a host proxy | Proxy configured as `127.0.0.1` inside a container | Set `HTTPS_PROXY` to a reachable host (e.g. `http://host.docker.internal:PORT`), not `127.0.0.1`, then `./telegramfeed restart` |
+| Private channel not authorized | Optional `API_ID`/`API_HASH` or login missing | `./telegramfeed telegram setup` then `./telegramfeed telegram connect` (public channels do not need this) |
+| Worker sync errors | Telegram rate limit (FloodWait) or tgfeed error | Wait; worker retries with backoff; check `./telegramfeed logs worker` |
 | Media not rendering | Historical posts lack media links; run backfill | `POST /api/v1/media/backfill`; check `GET /api/v1/media/backfill/status` |
 | Missing media file | Download failed or file removed | `GET /api/v1/media/{file_id}` returns 404; retry backfill for `failed`/`retry_scheduled` jobs |
 | Missing session file | First run or session deleted | `./telegramfeed telegram connect` |
@@ -548,6 +606,10 @@ Run `./telegramfeed doctor` for a full diagnostic report that never prints secre
   restrictions; verify restore quarterly.
 - **Logging:** Structured logs; never log credentials, tokens, phone numbers, session data, or auth
   codes. OpenAPI docs disabled in production.
+- **tgfeed isolation:** The tgfeed sidecar is internal-only (no published host port). Web photo
+  downloads allow only HTTPS Telegram CDN hosts, re-validate redirects, enforce the media size
+  limit while streaming, and verify image magic bytes. Post HTML is sanitized server-side with a
+  small allowlist before storage and rendered with an additional client-side allowlist.
 
 ---
 

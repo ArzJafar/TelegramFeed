@@ -1,0 +1,3 @@
+[submodule "vendor/tgfeed"]
+	path = vendor/tgfeed
+	url = https://github.com/nDmitry/tgfeed

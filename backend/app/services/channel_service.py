@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.category import Category
 from app.models.channel import Channel
 
+_UNSET = object()
+
 
 class ChannelService:
     def __init__(self, session: AsyncSession):
@@ -35,6 +37,7 @@ class ChannelService:
         description: Optional[str],
         sync_auto: bool,
         sync_history_limit: int,
+        source: str = "web",
     ) -> Channel:
         channel = Channel(
             telegram_id=telegram_id,
@@ -45,6 +48,7 @@ class ChannelService:
             description=description,
             sync_auto=sync_auto,
             sync_history_limit=sync_history_limit,
+            source=source,
         )
         self.session.add(channel)
         await self.session.commit()
@@ -74,21 +78,23 @@ class ChannelService:
         self,
         channel_id: int,
         *,
-        last_sync_at=None,
-        last_sync_status: Optional[str] = None,
-        last_sync_error: Optional[str] = None,
-        synced_message_id: Optional[int] = None,
+        last_sync_at=_UNSET,
+        last_sync_status=_UNSET,
+        last_sync_error=_UNSET,
+        synced_message_id=_UNSET,
     ) -> None:
-        await self.session.execute(
-            update(Channel)
-            .where(Channel.id == channel_id)
-            .values(
-                last_sync_at=last_sync_at,
-                last_sync_status=last_sync_status,
-                last_sync_error=last_sync_error,
-                synced_message_id=synced_message_id,
-            )
-        )
+        values = {}
+        if last_sync_at is not _UNSET:
+            values["last_sync_at"] = last_sync_at
+        if last_sync_status is not _UNSET:
+            values["last_sync_status"] = last_sync_status
+        if last_sync_error is not _UNSET:
+            values["last_sync_error"] = last_sync_error
+        if synced_message_id is not _UNSET:
+            values["synced_message_id"] = synced_message_id
+        if not values:
+            return
+        await self.session.execute(update(Channel).where(Channel.id == channel_id).values(**values))
         await self.session.commit()
 
     async def ensure_category(self, category_id: Optional[int]) -> Optional[int]:

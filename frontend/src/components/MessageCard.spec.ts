@@ -121,6 +121,39 @@ describe("MessageCard", () => {
     expect(w.text()).toContain("file.pdf")
   })
 
+  it("renders ordered photo albums as a gallery", () => {
+    const mk = (id: string) => ({
+      file_id: id,
+      original_name: `${id}.png`,
+      mime_type: "image/png",
+      size_bytes: 100,
+      width: 10,
+      height: 10,
+      duration_sec: null,
+    })
+    const w = mount(MessageCard, {
+      props: {
+        post: basePost({
+          content: "album caption",
+          media_type: "photo",
+          media: mk("p0"),
+          media_items: [mk("p0"), mk("p1"), mk("p2")],
+        }),
+      },
+    })
+    const imgs = w.findAll("img")
+    expect(imgs).toHaveLength(3)
+    expect(imgs[0].attributes("src")).toContain("p0")
+    expect(imgs[1].attributes("src")).toContain("p1")
+    expect(imgs[2].attributes("src")).toContain("p2")
+    expect(w.findAll("button").some((b) => (b.attributes("aria-label") || "").includes("Enlarge image"))).toBe(true)
+  })
+
+  it("hides zero engagement counts for web posts", () => {
+    const w = mount(MessageCard, { props: { post: basePost({ content: "x", views: 0, forwards: 0, replies: 0 }) } })
+    expect(w.text()).not.toContain("0")
+  })
+
   it("emits bookmark and read toggles", async () => {
     const w = mount(MessageCard, { props: { post: basePost({ content: "x" }) } })
     await w.findAll("button")[1].trigger("click")

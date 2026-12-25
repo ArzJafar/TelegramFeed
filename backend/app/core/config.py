@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     sync_interval_seconds: int = 300
     sync_history_limit: int = 200
 
+    # tgfeed (public channel RSS bridge)
+    tgfeed_url: str = "http://tgfeed:8080"
+
     # Media
     media_enabled: bool = True
     media_root: str = "/data/media"

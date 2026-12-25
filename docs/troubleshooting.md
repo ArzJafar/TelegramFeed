@@ -45,10 +45,34 @@ Resolution:
 Media that is disabled, too large, missing on disk, or from an unavailable source shows an
 unavailable state in the feed.
 
+## Public channel (tgfeed) issues
+
+- **A public channel shows a sync error**: check `./telegramfeed logs tgfeed` and
+  `./telegramfeed logs worker`. Common causes are a tgfeed outage, upstream `t.me` failure,
+  invalid/private username, or an empty feed (treated as an error, never success). The error is
+  shown on the channel and clears automatically on a later successful sync.
+- **tgfeed container missing / build fails**: the repo was cloned without submodules. Run
+  `git submodule update --init --recursive`, then `./telegramfeed update`. `setup.sh` and
+  `./telegramfeed` also try to initialize it and fail with a clear message if still missing.
+- **Proxy problems**: if `HTTPS_PROXY` points to `127.0.0.1`, it will not reach a host proxy from
+  inside the container. Use `host.docker.internal` or the host gateway IP, then
+  `./telegramfeed restart`.
+- **Only ~20 newest posts visible**: expected tgfeed web-preview limit (no pagination).
+  `SYNC_HISTORY_LIMIT` does not apply to web channels; history grows as new posts arrive. A
+  `possible gap` warning in worker logs means a fetch skipped older IDs after downtime/busy period.
+- **Web post photos not shown / retry**: photos are downloaded into `MEDIA_ROOT` by the worker;
+  failed downloads leave the post and retry on the next web sync. The Telegram media backfill
+  job skips web channels. Check `MEDIA_ENABLED`, `MEDIA_MAX_SIZE_MB`, and worker network/proxy.
+- **Port 8080**: tgfeed is internal-only by design. `127.0.0.1:8080` on the host should not be
+  reachable; verify with `ss -lntu` and use `./telegramfeed logs tgfeed` instead of direct access.
+
 ## Synchronization not progressing
 
 - `./telegramfeed logs worker`; check channel sync status/last error and `FloodWait` delays.
-- Confirm Telegram API credentials and a valid session (`/data/session`).
+- For public web channels, no Telegram credentials/session are needed; verify tgfeed is healthy
+  (`./telegramfeed status`, `./telegramfeed logs tgfeed`).
+- For private MTProto channels, confirm Telegram API credentials and a valid session
+  (`/data/session`).
 - Ensure the worker can reach Telegram and the database; a single worker owns the session.
 - Manual sync: use the API/CLI sync action; check `sync_jobs`/status.
 
@@ -62,7 +86,7 @@ unavailable state in the feed.
 
 ## Containers / health
 
-- `docker compose ps` — check `db`, `migrate`, `api`, `worker` states.
+- `docker compose ps` — check `tgfeed`, `db`, `migrate`, `api`, `worker` states.
 - Health: `curl /api/v1/health` and `/api/v1/health/ready` (ready checks the database).
 - Logs: `./telegramfeed logs api` / `logs worker` / `docker compose logs`.
 - The API serves the built frontend; ensure the frontend was built/baked into the image.

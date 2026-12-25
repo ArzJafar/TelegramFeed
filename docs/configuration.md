@@ -12,7 +12,7 @@ Copy `.env.example` to `.env` and fill in values. Key variables:
 |----------|---------|---------|
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | PostgreSQL credentials/database | `telegramfeed` / `change_me_in_production` / `telegramfeed` |
 | `API_PORT` | Host port for the API | `8000` |
-| `API_ID` / `API_HASH` | Telegram API credentials (my.telegram.org) | empty (set via setup/Telegram wizard) |
+| `API_ID` / `API_HASH` | Optional Telegram API credentials (my.telegram.org) for private MTProto channels only | empty (set via setup/Telegram wizard) |
 | `SESSION_NAME` | Telethon session file name | `telegramfeed_session` |
 | `SECRET_KEY` | Session/signing secret (≥64 random chars recommended) | change-me default |
 | `DATABASE_URL` | SQLAlchemy async PostgreSQL URL | compose-derived |
@@ -27,11 +27,32 @@ Copy `.env.example` to `.env` and fill in values. Key variables:
 | `MEDIA_ROOT` | Media storage path (container) | `/data/media` |
 | `SESSION_PATH` | Telegram session path (container) | `/data/session` |
 | `SYNC_INTERVAL_SECONDS` | Automatic sync interval | `300` |
-| `SYNC_HISTORY_LIMIT` | Max messages synced per channel per run | `200` |
+| `SYNC_HISTORY_LIMIT` | Max messages synced per channel per MTProto run (ignored for public web channels) | `200` |
+| `TGFEED_URL` | Internal URL of the tgfeed sidecar (never publish `8080` to the host) | `http://tgfeed:8080` |
+| `HTTPS_PROXY` | Optional HTTP(S) proxy for tgfeed (`t.me`) and worker CDN photo downloads | empty |
 
 Additional config fields (see `backend/app/core/config.py`) include `app_name`, `session_ttl_seconds`
 (7 days), `media_retention_days` (optional), and `session_cookie_name`. Environment variable names
 follow the field names (case-insensitive).
+
+### Public channels (tgfeed), private channels (Telethon), and proxy
+
+- **Public channels** are added by username or public `t.me/` / `t.me/s/` link and default to
+  `channels.source = "web"`. The worker fetches them through the internal tgfeed sidecar at
+  `GET {TGFEED_URL}/telegram/channel/{username}?format=rss&cache_ttl=0`; no `API_ID`/`API_HASH` or
+  Telethon session is required.
+- **Private/invite links** (`t.me/+...`, `joinchat`, `/c/`) remain `source = "mtproto"` and require
+  the optional Telegram credentials and login.
+- **Proxy note:** `HTTPS_PROXY` is passed to both tgfeed and the worker. If your proxy runs on the
+  host, configure a container-reachable address such as `http://host.docker.internal:PORT` (or the
+  host gateway IP). `127.0.0.1` inside a container refers to the container itself, not the host.
+  On Linux, `host.docker.internal` may need an `extra_hosts` mapping or the bridge gateway IP.
+- **Limits:** tgfeed's public web preview returns only the newest ~20 posts per request and has no
+  pagination. New channels start with the newest ~20 posts and history grows as new posts arrive;
+  `SYNC_HISTORY_LIMIT` is ignored for web channels. After downtime or a busy period, posts older
+  than the current page can be missed; the worker logs a `possible gap` warning when a fetch has no
+  message ID at or below the stored `synced_message_id`. Missing photos retry on the next web sync
+  (the Telegram media backfill service skips web channels). See README for the `before=` fork note.
 
 ## Administrator-managed application settings
 

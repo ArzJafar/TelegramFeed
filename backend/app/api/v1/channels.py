@@ -12,8 +12,32 @@ from app.models.sync_state import SynchronizationState
 from app.schemas.channel import ChannelCreate, ChannelOut, ChannelUpdate, SyncResult
 from app.services.channel_service import ChannelService
 from app.services.sync_service import SyncService
+from app.tgfeed.client import normalize_username
+from app.tgfeed.parser import TgfeedError
 
 router = APIRouter(prefix="/channels", tags=["channels"])
+
+
+def _is_private_link(raw: str) -> bool:
+    value = raw.strip().lower()
+    if value.startswith("+") or value.startswith("joinchat/"):
+        return True
+    if value.startswith("tg://join") or value.startswith("tg://resolve"):
+        # tg://resolve is only public when a domain is supplied; treat bare forms as private.
+        if value.startswith("tg://join"):
+            return True
+        return "domain=" not in value
+    markers = (
+        "t.me/+",
+        "telegram.me/+",
+        "t.me/joinchat",
+        "telegram.me/joinchat",
+        "t.me/c/",
+        "telegram.me/c/",
+        "/joinchat/",
+        "/+",
+    )
+    return any(marker in value for marker in markers)
 
 
 @router.get("", response_model=List[ChannelOut], tags=["channels"])
@@ -41,27 +65,41 @@ async def create_channel(
     service = ChannelService(session)
 
     raw = payload.username.strip()
-    if raw.startswith("http"):
-        raw = raw.split("/")[-1]
-    username = raw.lstrip("@").rstrip("/")
-    if not username:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid channel username"
-        )
+    if _is_private_link(raw):
+        # Private/invite links are not readable via the public web preview.
+        # Preserve the existing MTProto/Telethon path for them.
+        candidate = raw
+        if candidate.startswith("http"):
+            candidate = candidate.split("/")[-1]
+        username = candidate.lstrip("@").rstrip("/")
+        if not username:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid channel username"
+            )
+        source = "mtproto"
+        url = raw if raw.startswith("http") else f"https://t.me/{username}"
+    else:
+        try:
+            username = normalize_username(raw)
+        except TgfeedError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+        source = "web"
+        url = f"https://t.me/{username}"
 
     if await service.get_by_username(username):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Channel already exists")
 
-    # Pending channel: surrogate id assigned on insert, telegram_id resolved by the worker.
+    # Pending channel: surrogate id assigned on insert, metadata filled by the worker.
     channel = await service.create_channel(
         telegram_id=None,
         title=username,
         username=username,
-        url=f"https://t.me/{username}",
+        url=url,
         category_id=payload.category_id,
         description=payload.description,
         sync_auto=payload.sync_auto,
         sync_history_limit=payload.sync_history_limit,
+        source=source,
     )
     # Enqueue a sync job; the worker resolves metadata and syncs.
     sync_service = SyncService(session)
