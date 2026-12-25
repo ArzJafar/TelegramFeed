@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>صفحهٔ اول — جهت ب | تلگرام‌فید</title>
+  <script>
+    (function () {
+      try {
+        var q = new URLSearchParams(location.search).get("theme");
+        var saved = localStorage.getItem("tf-dir-b-theme");
+        var t = q || saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = t === "dark" ? "dark" : "";
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="b-front-page.css">
+</head>
+<body>
+  <a class="skip" href="#lead">پرش به گزارش اصلی</a>
+  <div class="frame">
+    <header class="masthead">
+      <div class="mast-row">
+        <div class="mast-date">
+          <span>شنبه، ۵ دی ۱۴۰۵</span>
+          <span class="dim">۲۶ دسامبر ۲۰۲۶</span>
+        </div>
+        <div class="mast-brand" aria-label="تلگرام‌فید">تلگرام‌فید</div>
+        <div class="mast-tools">
+          <button class="mast-search" id="open-search-mast" type="button" aria-label="جستجو در پیام‌ها">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+            <span>جستجو</span>
+            <kbd dir="ltr">/</kbd>
+          </button>
+          <button class="icon-btn" type="button" data-theme-toggle aria-label="تغییر تم روشن و تاریک">
+            <svg class="ico-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
+            <svg class="ico-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="sectionbar">
+      <nav class="topics" id="topic-tabs" aria-label="بخش‌های صفحهٔ اول">
+        <button type="button" data-topic="all">همه</button>
+        <button type="button" data-topic="cat:1">فناوری</button>
+        <button type="button" data-topic="cat:2">خواندنی‌ها</button>
+        <button type="button" data-topic="cat:3">روزمره</button>
+        <button type="button" data-topic="bm">نشان‌شده‌ها</button>
+      </nav>
+      <div class="bar-meta">
+        <span id="bar-count"></span>
+        <button class="text-link" id="bar-mark-all" type="button">همه را خوانده‌شده</button>
+      </div>
+    </div>
+
+    <div class="channel-strip" id="channel-strip" aria-label="فیلتر کانال"></div>
+
+    <main class="page">
+      <div class="main-col">
+        <section id="lead" aria-label="گزارش اصلی"></section>
+        <section class="more" id="more-section" aria-labelledby="more-title" hidden>
+          <div class="more-head">
+            <h2 id="more-title">بیشتر بخوانید</h2>
+            <span id="more-count"></span>
+          </div>
+          <div class="story-list" id="story-list"></div>
+          <button class="more-btn" id="load-more" type="button" hidden>نمایش همهٔ پیام‌های این بخش</button>
+        </section>
+      </div>
+
+      <aside class="rail" aria-label="ستون امروز">
+        <section class="rail-block" aria-labelledby="rail-channels-title">
+          <h2 id="rail-channels-title">کانال‌ها</h2>
+          <div id="rail-channels"></div>
+        </section>
+
+        <section class="rail-block" aria-labelledby="rail-latest-title">
+          <h2 id="rail-latest-title">خط خبر</h2>
+          <ol class="rail-latest" id="rail-latest"></ol>
+        </section>
+
+        <section class="rail-block digest" aria-labelledby="rail-digest-title">
+          <h2 id="rail-digest-title">مرور امروز</h2>
+          <p id="digest-text"></p>
+          <button class="btn btn-solid" id="start-review" type="button">شروع مرور</button>
+          <button class="text-link" id="rail-mark-all" type="button">همه را خوانده‌شده</button>
+          <p class="keys">
+            <kbd>/</kbd> جستجو · <kbd>J</kbd> <kbd>K</kbd> حرکت · <kbd>E</kbd> خوانده‌شد · <kbd>B</kbd> نشان · <kbd>O</kbd> تلگرام
+          </p>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="colophon">
+      <span>تلگرام‌فید · صفحهٔ اول</span>
+      <span>۱۷ پست واقعی از ۶۲ پست همگام‌شده · ۵ دی ۱۴۰۵</span>
+    </footer>
+  </div>
+
+  <nav class="bottombar" aria-label="ناوبری موبایل">
+    <button type="button" data-mobile="home">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 5.5h16M4 10.5h11M4 15.5h16M4 20h8"/></svg>
+      <span>صفحهٔ اول</span>
+    </button>
+    <button type="button" data-mobile="channels">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 7.5h7l2 2h7v9.5H4z"/></svg>
+      <span>کانال‌ها</span>
+    </button>
+    <button type="button" data-mobile="bookmarks">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M6.5 4.5h11v16l-5.5-3.8-5.5 3.8z"/></svg>
+      <span>نشان‌ها</span>
+    </button>
+    <button type="button" data-mobile="more">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg>
+      <span>بیشتر</span>
+    </button>
+  </nav>
+
+  <!-- Newspaper reading sheet -->
+  <dialog class="sheet" id="reader-dialog" aria-labelledby="sheet-title">
+    <div class="sheet-top">
+      <button class="sheet-close" id="sheet-close" type="button">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        <span>بازگشت به صفحهٔ اول</span>
+      </button>
+      <span class="sheet-brand" aria-hidden="true">تلگرام‌فید</span>
+      <div class="sheet-actions">
+        <button class="sheet-act" id="sheet-bookmark" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M6.5 4.5h11v16l-5.5-3.8-5.5 3.8z"/></svg>
+          <span class="label">نشان</span>
+        </button>
+        <button class="sheet-act" id="sheet-read" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+          <span class="label">خواندم</span>
+        </button>
+        <a class="sheet-act" id="sheet-tg" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M11 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14"/></svg>
+          <span class="label">تلگرام</span>
+        </a>
+      </div>
+    </div>
+    <div class="sheet-scroll" id="sheet-scroll">
+      <article class="sheet-article" id="sheet-article"></article>
+    </div>
+  </dialog>
+
+  <!-- Search -->
+  <dialog class="pal-dialog" id="search-dialog" aria-labelledby="search-title">
+    <div class="palette">
+      <div class="pal-head">
+        <h2 id="search-title">جستجو در آرشیو امروز</h2>
+        <button class="icon-btn" id="search-close" type="button" aria-label="بستن جستجو">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="pal-input-row">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <input id="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="نام کانال، موضوع یا کلمه‌ای از خبر…" aria-label="عبارت جستجو" aria-controls="search-results">
+      </div>
+      <div class="pal-label" id="search-label">تازه‌ترین خبرها</div>
+      <ul class="pal-results" id="search-results" role="listbox" aria-label="نتایج جستجو"></ul>
+      <div class="pal-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> جابه‌جایی</span>
+        <span><kbd>Enter</kbd> باز کردن</span>
+        <span><kbd>Esc</kbd> بستن</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Phone channel picker -->
+  <dialog class="mini-dialog" id="channels-dialog" aria-labelledby="channels-title">
+    <div class="mini-panel">
+      <div class="mini-head">
+        <h2 id="channels-title">انتخاب کانال</h2>
+        <button class="icon-btn" type="button" data-close-dialog="channels-dialog" aria-label="بستن">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div id="channels-picker"></div>
+    </div>
+  </dialog>
+
+  <!-- More (phone): sections and working quick actions -->
+  <dialog class="mini-dialog" id="more-dialog" aria-labelledby="more-dialog-title">
+    <div class="mini-panel">
+      <div class="mini-head">
+        <h2 id="more-dialog-title">بیشتر</h2>
+        <button class="icon-btn" type="button" data-close-dialog="more-dialog" aria-label="بستن">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <p class="mini-text">این ماکتِ جهت ب فقط صفحهٔ اول، جستجو و خواننده را زنده نشان می‌دهد. کانال‌ها، دسته‌ها، همگام‌سازی و تنظیمات در فاز پیاده‌سازی با همین زبان طراحی بازطراحی می‌شوند.</p>
+      <div class="mini-actions">
+        <button class="btn btn-solid" id="more-start-review" type="button">شروع مرور</button>
+        <button class="btn btn-line" id="more-mark-all" type="button">همه را خوانده‌شده</button>
+        <button class="btn btn-line theme-row" type="button" data-theme-toggle>
+          <svg class="ico-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+          <span class="theme-label">تم تاریک</span>
+        </button>
+      </div>
+      <p class="mini-note">میانبرها روی صفحه‌کلید: <kbd>/</kbd> جستجو · <kbd>J</kbd>/<kbd>K</kbd> حرکت · <kbd>E</kbd> خوانده‌شد · <kbd>B</kbd> نشان · <kbd>O</kbd> تلگرام</p>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="assets/posts.js"></script>
+  <script src="b-front-page.js"></script>
+</body>
+</html>
