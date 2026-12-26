@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ref } from "vue"
 import { useRouter } from "vue-router"
+import { useI18n } from "vue-i18n"
+import AppearanceDialog from "@/components/AppearanceDialog.vue"
+import Icon from "@/components/Icon.vue"
 import { useAuthStore } from "@/stores/auth"
+import { useUiStore } from "@/stores/ui"
 
+const { t } = useI18n()
+const ui = useUiStore()
 const auth = useAuthStore()
 const router = useRouter()
 const username = ref("")
@@ -10,6 +16,7 @@ const email = ref("")
 const password = ref("")
 const error = ref<string | null>(null)
 const loading = ref(false)
+const appearanceOpen = ref(false)
 
 async function submit() {
   error.value = null
@@ -18,7 +25,7 @@ async function submit() {
     await auth.setup(username.value, email.value || null, password.value)
     await router.push({ name: "feed" })
   } catch (e) {
-    error.value = e instanceof Error ? e.message : "Setup failed"
+    error.value = e instanceof Error && e.message ? e.message : t("auth.setupFailed")
   } finally {
     loading.value = false
   }
@@ -26,34 +33,76 @@ async function submit() {
 </script>
 
 <template>
-  <div class="grid min-h-screen place-items-center bg-surface-950 p-6">
-    <div class="w-full max-w-sm rounded-card border border-surface-800 bg-surface-900 p-6">
-      <div class="mb-6 text-center">
-        <div class="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-xl bg-accent text-xl font-bold text-white">T</div>
-        <h1 class="text-xl font-semibold">Create Admin Account</h1>
-        <p class="mt-1 text-sm text-surface-400">Set up TelegramFeed for the first time</p>
+  <div class="pg-auth">
+    <a class="sh-skip" href="#setup-form">{{ t("auth.skipToForm") }}</a>
+    <header class="pg-auth-top">
+      <div class="pg-auth-brand">
+        <span class="pg-brand-mark" aria-hidden="true">{{ ui.locale === "fa" ? "ت" : "T" }}</span>
+        <div>
+          <span class="pg-brand-name">{{ t("common.appName") }}</span>
+          <span class="pg-brand-sub">{{ t("common.tagline") }}</span>
+        </div>
       </div>
+      <button type="button" class="pg-btn pg-btn-line pg-btn-sm" @click="appearanceOpen = true">
+        <Icon name="settings" :size="15" />
+        {{ t("common.appearance") }}
+      </button>
+    </header>
 
-      <form @submit.prevent="submit" class="space-y-4">
-        <div>
-          <label class="mb-1 block text-sm text-surface-300" for="username">Username</label>
-          <input id="username" v-model="username" type="text" required class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
+    <main class="pg-auth-card">
+      <div class="pg-auth-mark" aria-hidden="true">{{ ui.locale === "fa" ? "ت" : "T" }}</div>
+      <h1>{{ t("auth.setupTitle") }}</h1>
+      <p class="pg-auth-sub">{{ t("auth.setupSubtitle") }}</p>
+
+      <form id="setup-form" class="pg-form" @submit.prevent="submit">
+        <div class="pg-field">
+          <label class="pg-label" for="setup-username">{{ t("auth.username") }}</label>
+          <input
+            id="setup-username"
+            v-model="username"
+            class="pg-input"
+            type="text"
+            autocomplete="username"
+            dir="auto"
+            required
+          />
         </div>
-        <div>
-          <label class="mb-1 block text-sm text-surface-300" for="email">Email (optional)</label>
-          <input id="email" v-model="email" type="email" class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
+        <div class="pg-field">
+          <label class="pg-label" for="setup-email">{{ t("auth.emailOptional") }}</label>
+          <input
+            id="setup-email"
+            v-model="email"
+            class="pg-input"
+            type="email"
+            autocomplete="email"
+            dir="ltr"
+          />
         </div>
-        <div>
-          <label class="mb-1 block text-sm text-surface-300" for="password">Password (min 8 chars)</label>
-          <input id="password" v-model="password" type="password" minlength="8" required class="w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm" />
+        <div class="pg-field">
+          <label class="pg-label" for="setup-password">{{ t("auth.passwordMin") }}</label>
+          <input
+            id="setup-password"
+            v-model="password"
+            class="pg-input"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            required
+          />
         </div>
 
-        <div v-if="error" class="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</div>
+        <p v-if="error" class="pg-alert" role="alert">{{ error }}</p>
 
-        <button type="submit" :disabled="loading" class="w-full rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark disabled:opacity-50">
-          {{ loading ? "Creating…" : "Create Account" }}
+        <button type="submit" class="pg-btn pg-btn-primary pg-btn-block" :disabled="loading">
+          {{ loading ? t("auth.creating") : t("auth.createAccount") }}
         </button>
       </form>
-    </div>
+    </main>
+
+    <footer class="pg-auth-foot">
+      {{ t("common.appName") }} · {{ t("auth.brandTagline") }}
+    </footer>
+
+    <AppearanceDialog v-model:open="appearanceOpen" />
   </div>
 </template>

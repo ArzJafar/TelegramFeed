@@ -1,34 +1,84 @@
 /* ============================================================================
-   TelegramFeed — Premium design system
-   Tokens live here as CSS custom properties so every component layer can
-   reference them consistently. Tailwind config below mirrors these values.
+   TelegramFeed — shared foundation tokens, typography and base styles.
+   Two selectable styles share every semantic token name:
+     html[data-style="a"]  «اتاق مطالعه» (default)
+     html[data-style="b"]  «صفحهٔ اول»
+   Theme is independent: html[data-theme="dark"] while light is the default.
    ============================================================================ */
 
-/* Vazirmatn (SIL OFL) — Persian + Latin, self-hosted from /fonts */
+/* Self-hosted OFL fonts (Persian + Latin subsets) from /fonts/rich */
+@font-face {
+  font-family: "Estedad";
+  src: url("/fonts/rich/estedad-arabic.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face {
+  font-family: "Estedad";
+  src: url("/fonts/rich/estedad-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Lalezar";
+  src: url("/fonts/rich/lalezar-arabic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face {
+  font-family: "Lalezar";
+  src: url("/fonts/rich/lalezar-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Noto Naskh Arabic";
+  src: url("/fonts/rich/noto-naskh-arabic-arabic.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face {
+  font-family: "Noto Naskh Arabic";
+  src: url("/fonts/rich/noto-naskh-arabic-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 @font-face {
   font-family: "Vazirmatn";
-  src: url("/fonts/webfonts/Vazirmatn-Regular.woff2") format("woff2");
+  src: url("/fonts/rich/vazirmatn-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Vazirmatn";
-  src: url("/fonts/webfonts/Vazirmatn-Medium.woff2") format("woff2");
+  src: url("/fonts/rich/vazirmatn-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Vazirmatn";
-  src: url("/fonts/webfonts/Vazirmatn-SemiBold.woff2") format("woff2");
+  src: url("/fonts/rich/vazirmatn-SemiBold.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Vazirmatn";
-  src: url("/fonts/webfonts/Vazirmatn-Bold.woff2") format("woff2");
+  src: url("/fonts/rich/vazirmatn-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -38,71 +88,194 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ----- CSS custom properties (mirror the HTML mockup tokens) ----- */
+/* ---------------------------------------------------------------------------
+   Tokens — Style A «اتاق مطالعه», light (default)
+   --------------------------------------------------------------------------- */
 :root {
-  --bg: #EEF1F6;           /* light default */
-  --surface: #fff;
-  --surface2: #F5F7FB;
-  --ink: #141A2C;
-  --muted: #677089;
-  --line: #E0E5EF;
-  --accent: #3D5AFE;
-  --accent-hover: #5547C7;
-  --accent-soft: #E6EAFF;
-  --mark: #F0A500;
-  --ok: #12997A;
-  --shadow: 0 1px 2px rgba(20,26,44,.05),0 8px 24px -12px rgba(20,26,44,.12);
+  color-scheme: light;
 
-  /* Dark theme — applied via [data-theme=dark] */
-  /* [data-theme=dark] { --bg: #0E1325; --surface: #161C33; --surface2: #1C2340; --ink: #E8EBF8; --muted: #8B94B3; --line: #262E4E; --accent: #7B90FF; --accent-soft: #252E5E; --mark: #FFBE3D; --ok: #3FD3A9; --accent-hover: #9A8CFF; } */
+  --paper: #faf8f3;
+  --paper-2: #f2eee5;
+  --surface: #fffefb;
+  --ink: #1f2a2a;
+  --ink-2: #3b4847;
+  --muted: #5f6e6a;
+  --line: #ded8cb;
+  --line-strong: #c8c0b1;
+  --accent: #0b7a75;
+  --accent-ink: #075e5a;
+  --accent-wash: #e1eeea;
+  --accent-line: #9ac8c2;
+  --amber: #8f5000;
+  --amber-wash: #f6e7c9;
+  --bookmark: var(--amber);
+  --bookmark-wash: var(--amber-wash);
+  --bookmark-ink: var(--amber);
+  --danger: #9e3b2e;
+  --danger-wash: #f7e3df;
+  --focus: #0b7a75;
+  --scrim: rgba(12, 20, 19, 0.46);
+  --shadow-float: 0 24px 64px -28px rgba(12, 20, 19, 0.42);
 
-/* ---- Typography ---- */
-  --tf-font-sans: "Vazirmatn", "Inter", "system-ui", "sans-serif";
-  --tf-font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
+  --font-ui: "Estedad", "Vazirmatn", system-ui, sans-serif;
+  --font-read: "Noto Naskh Arabic", "Estedad", serif;
+  --font-brand: "Lalezar", "Estedad", sans-serif;
+  --font-display: "Lalezar", "Estedad", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
 
-/* ---- Type sizes (clamped for readability) ---- */
-  --tf-text-xs: 0.75rem;
-  --tf-text-xs-lh: 1.15rem;
-  --tf-text-sm: 0.875rem;
-  --tf-text-sm-lh: 1.25rem;
-  --tf-text-base: 1rem;
-  --tf-text-base-lh: 1.5rem;
-  --tf-text-lg: 1.125rem;
-  --tf-text-lg-lh: 1.75rem;
-  --tf-text-xl: 1.25rem;
-  --tf-text-xl-lh: 1.75rem;
-  --tf-text-2xl: 1.5rem;
-  --tf-text-2xl-lh: 2rem;
-  --tf-text-3xl: 1.875rem;
-  --tf-text-3xl-lh: 2.25rem;
-  --tf-text-4xl: 2.25rem;
-  --tf-text-4xl-lh: 2.5rem;
+  --sidebar-w: 272px;
+  --timeline-w: 404px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --radius-ui: 8px;
+  --radius-card: 12px;
+  --radius-media: 12px;
+  --radius-dialog: 16px;
 
-/* ---- Spacing (4px base) ---- */
-  --tf-space-1: 0.25rem;
-  --tf-space-2: 0.5rem;
-  --tf-space-3: 0.75rem;
-  --tf-space-4: 1rem;
-  --tf-space-5: 1.25rem;
-  --tf-space-6: 1.5rem;
-  --tf-space-8: 2rem;
-  --tf-space-10: 2.5rem;
-  --tf-space-12: 3rem;
-  --tf-space-16: 4rem;
+  /* Reader typography, independent of style */
+  --reader-font-active: var(--font-read);
+  --reader-size: 1.0625rem;
+  --reader-leading: 1.95;
 
-/* ---- Layout constants ---- */
-  --tf-sidebar-width: 240px;         /* icon rail width */
-  --tf-sidebar-collapsed: 72px;
-  --tf-read-width: 680px;            /* max comfortable reading column */
-  --tf-page-pad: 1.5rem;
-  --tf-card-radius: 0.75rem;
-  --tf-input-radius: 0.625rem;
-  --tf-button-radius: 0.625rem;
-
-/* ---- Motion (reduced-motion friendly) ---- */
-  --tf-duration-fast: 120ms;
+  /* Compatibility aliases for the existing Tailwind/legacy classes */
+  --bg: var(--paper);
+  --surface2: var(--paper-2);
+  --accent-soft: var(--accent-wash);
+  --accent-hover: var(--accent-ink);
+  --mark: var(--bookmark);
+  --ok: var(--accent);
+  --shadow: 0 1px 2px rgba(20, 26, 24, 0.05), 0 12px 30px -18px rgba(20, 26, 24, 0.24);
+  --surface-50: var(--paper);
+  --surface-100: var(--paper-2);
+  --surface-200: var(--paper-2);
+  --surface-300: var(--line-strong);
+  --surface-400: var(--muted);
+  --surface-500: var(--muted);
+  --surface-600: var(--ink-2);
+  --surface-700: var(--line-strong);
+  --surface-800: var(--line);
+  --surface-900: var(--surface);
+  --surface-950: var(--paper-2);
+  --tf-font-sans: var(--font-ui);
+  --tf-font-mono: var(--font-mono);
+  --tf-read-width: 68ch;
+  --tf-duration-fast: 140ms;
   --tf-duration-base: 200ms;
-  --tf-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --tf-ease: var(--ease);
+}
+
+/* ---------------------------------------------------------------------------
+   Style B «صفحهٔ اول», light
+   --------------------------------------------------------------------------- */
+:root[data-style="b"] {
+  --paper: #f4efe4;
+  --paper-2: #ece5d6;
+  --surface: #fbf8f1;
+  --ink: #1c1a17;
+  --ink-2: #3e3a33;
+  --muted: #6b6357;
+  --line: #d8cebc;
+  --line-strong: #b9ac95;
+  --accent: #9e2a2b;
+  --accent-ink: #7e1f20;
+  --accent-wash: #f3e2dd;
+  --accent-line: #cf9c98;
+  --gold: #8a6518;
+  --gold-ink: #6f5010;
+  --gold-wash: #f1e7cf;
+  --bookmark: var(--gold);
+  --bookmark-wash: var(--gold-wash);
+  --bookmark-ink: var(--gold-ink);
+  --danger: #9e2a2b;
+  --danger-wash: #f3e2dd;
+  --focus: #9e2a2b;
+  --scrim: rgba(20, 16, 12, 0.54);
+  --shadow-float: 0 30px 80px -32px rgba(20, 16, 12, 0.5);
+  --radius-ui: 2px;
+  --radius-card: 2px;
+  --radius-media: 2px;
+  --radius-dialog: 4px;
+}
+
+/* ---------------------------------------------------------------------------
+   Dark theme — Style A
+   --------------------------------------------------------------------------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #101615;
+  --paper-2: #0c1211;
+  --surface: #151d1c;
+  --ink: #e9e4d9;
+  --ink-2: #c9c7bc;
+  --muted: #9ba8a4;
+  --line: #26312f;
+  --line-strong: #384540;
+  --accent: #4fc7bd;
+  --accent-ink: #7cddd4;
+  --accent-wash: #12312f;
+  --accent-line: #2f615c;
+  --amber: #ecb962;
+  --amber-wash: #352810;
+  --bookmark: var(--amber);
+  --bookmark-wash: var(--amber-wash);
+  --bookmark-ink: var(--amber);
+  --danger: #f0917f;
+  --danger-wash: #3a1d18;
+  --focus: #4fc7bd;
+  --scrim: rgba(2, 6, 6, 0.66);
+  --shadow-float: 0 28px 70px -26px rgba(0, 0, 0, 0.8);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 30px -18px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------------------------------------------------------------------------
+   Dark theme — Style B
+   --------------------------------------------------------------------------- */
+:root[data-style="b"][data-theme="dark"] {
+  --paper: #12110f;
+  --paper-2: #0d0c0a;
+  --surface: #1a1815;
+  --ink: #efe9dd;
+  --ink-2: #cfc7b8;
+  --muted: #9e9586;
+  --line: #2d2923;
+  --line-strong: #443e34;
+  --accent: #e58b84;
+  --accent-ink: #f2a9a1;
+  --accent-wash: #311a18;
+  --accent-line: #6b3a36;
+  --gold: #d8b26a;
+  --gold-ink: #ecc982;
+  --gold-wash: #2c2314;
+  --bookmark: var(--gold);
+  --bookmark-wash: var(--gold-wash);
+  --bookmark-ink: var(--gold-ink);
+  --danger: #e58b84;
+  --danger-wash: #311a18;
+  --focus: #e58b84;
+  --scrim: rgba(2, 2, 1, 0.72);
+  --shadow-float: 0 32px 90px -30px rgba(0, 0, 0, 0.85);
+}
+
+/* Reader typography settings (set on <html> by the boot script and store) */
+:root[data-reader-font="naskh"] {
+  --reader-font-active: "Noto Naskh Arabic", "Estedad", serif;
+}
+:root[data-reader-font="estedad"] {
+  --reader-font-active: "Estedad", "Vazirmatn", system-ui, sans-serif;
+}
+:root[data-reader-font="vazirmatn"] {
+  --reader-font-active: "Vazirmatn", "Estedad", system-ui, sans-serif;
+}
+:root[data-reader-size="sm"] {
+  --reader-size: 0.95rem;
+}
+:root[data-reader-size="md"] {
+  --reader-size: 1.0625rem;
+}
+:root[data-reader-size="lg"] {
+  --reader-size: 1.2rem;
+}
+:root[data-reader-size="xl"] {
+  --reader-size: 1.35rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -114,88 +287,113 @@
 
 @layer base {
   html {
-    font-family: var(--tf-font-sans);
+    font-family: var(--font-ui);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
   [dir="rtl"] {
-    font-family: var(--tf-font-sans);
+    font-family: var(--font-ui);
   }
-  /* Strong focus ring for keyboard navigation */
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
-    border-radius: 10px;
+    border-radius: 5px;
   }
-
   ::selection {
     background: var(--accent);
-    color: #fff;
+    color: var(--paper);
   }
 }
 
-@layer components {
-  /* Reading typography for long-form message content */
-  .tf-read {
-    line-height: 1.75;
-    color: var(--muted);
-  }
-  .tf-read p {
-    margin: 0 0 0.75em 0;
-  }
-  .tf-read a {
-    color: var(--accent-hover);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    text-decoration-thickness: 1px;
-    border-radius: 2px;
-    box-decoration-break: clone;
-  }
-  .tf-read code {
-    font-family: var(--tf-font-mono);
-    font-size: 0.875em;
-    background: rgba(18, 155, 121, 0.1);
-    border: 1px solid var(--line);
-    border-radius: 0.25rem;
-    padding: 0 0.35em;
-  }
-  .tf-read pre {
-    font-family: var(--tf-font-mono);
-    font-size: 0.875em;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.75rem 1rem;
-    overflow-x: auto;
-    line-height: 1.6;
-    margin: 1em 0;
-  }
-  .tf-read pre code {
-    background: transparent;
-    border: none;
-    padding: 0;
-    color: inherit;
-  }
-  .tf-read blockquote {
-    margin: 0;
-    padding-left: 0.75rem;
-    border-left: 2px solid var(--line);
-    color: var(--muted);
-    font-style: italic;
-  }
-  .tf-read ul,
-  .tf-read ol {
-    margin: 0.5em 0 1em 0;
-    padding-left: 1.25rem;
-  }
-  .tf-read li {
-    margin: 0.25em 0;
-  }
-  .tf-read br {
-    content: "";
-    display: block;
-    margin: 0.35em 0;
-  }
+/* Reading typography for long-form message content */
+.tf-read {
+  line-height: 1.85;
+  color: var(--ink-2);
+}
+.tf-read p {
+  margin: 0 0 0.75em 0;
+}
+.tf-read a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  border-radius: 2px;
+  box-decoration-break: clone;
+}
+.tf-read code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--accent-wash);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 0.35em;
+  direction: ltr;
+  unicode-bidi: embed;
+}
+.tf-read pre {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  line-height: 1.6;
+  margin: 1em 0;
+  direction: ltr;
+  text-align: left;
+}
+.tf-read pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+}
+.tf-read blockquote {
+  margin: 0.75em 0;
+  padding-inline-start: 0.85rem;
+  border-inline-start: 2px solid var(--accent-line);
+  color: var(--muted);
+}
+.tf-read ul,
+.tf-read ol {
+  margin: 0.5em 0 1em 0;
+  padding-inline-start: 1.35rem;
+}
+.tf-read ul {
+  list-style: disc;
+}
+.tf-read ol {
+  list-style: decimal;
+}
+.tf-read li {
+  margin: 0.25em 0;
+}
+.tf-read br {
+  content: "";
+  display: block;
+  margin: 0.35em 0;
+}
+.tf-read img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-media);
+}
+
+/* Reader body: respects the selected reader font family and text size. */
+.tf-read.tf-prose {
+  font-family: var(--reader-font-active);
+  font-size: var(--reader-size);
+  line-height: var(--reader-leading);
+  color: var(--ink);
+  font-weight: 400;
+}
+.tf-prose.tf-read p {
+  margin-bottom: 0.55em;
+}
+.tf-prose.tf-read:last-child {
+  margin-bottom: 0;
 }
 
 /* Scrollbar */
@@ -204,18 +402,23 @@
   height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--line);
+  background: var(--line-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--muted);
+  background-clip: padding-box;
 }
 
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

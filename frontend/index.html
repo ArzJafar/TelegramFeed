@@ -1,24 +1,47 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-style="a">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>TelegramFeed</title>
-
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;800&display=swap" rel="stylesheet" />
+    <meta name="color-scheme" content="light dark" />
+    <title>تلگرام‌فید</title>
 
     <script>
+      // Boot appearance before first paint: style, theme, locale/dir and reader typography.
       (function () {
         try {
-          var t = localStorage.getItem('tf-theme');
-          if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-          document.documentElement.dataset.theme = t === 'dark' ? 'dark' : '';
-          var d = localStorage.getItem('tf-dir') || 'rtl';
-          document.documentElement.dir = d;
-          document.documentElement.lang = d === 'rtl' ? 'fa' : 'en';
+          var root = document.documentElement;
+
+          var style = localStorage.getItem('tf-style');
+          root.dataset.style = style === 'b' ? 'b' : 'a';
+
+          var storedTheme = localStorage.getItem('tf-theme');
+          var mode =
+            storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system'
+              ? storedTheme
+              : 'system';
+          var prefersDark =
+            typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+          var resolved = mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode;
+          root.dataset.theme = resolved === 'dark' ? 'dark' : '';
+          root.dataset.themeMode = mode;
+
+          var locale = localStorage.getItem('tf-locale');
+          if (locale !== 'fa' && locale !== 'en') {
+            var legacyDir = localStorage.getItem('tf-dir');
+            locale = legacyDir === 'ltr' ? 'en' : 'fa';
+          }
+          root.lang = locale;
+          root.dir = locale === 'en' ? 'ltr' : 'rtl';
+
+          var readerFont = localStorage.getItem('tf-reader-font');
+          root.dataset.readerFont =
+            readerFont === 'estedad' || readerFont === 'vazirmatn' ? readerFont : 'naskh';
+
+          var readerSize = localStorage.getItem('tf-reader-size');
+          root.dataset.readerSize =
+            readerSize === 'sm' || readerSize === 'lg' || readerSize === 'xl' ? readerSize : 'md';
         } catch (e) {}
       })();
     </script>

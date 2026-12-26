@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
+import { useI18n } from "vue-i18n"
 import { api, type Category } from "@/api/client"
-import Card from "@/components/ui/Card.vue"
-import Button from "@/components/ui/Button.vue"
-import Input from "@/components/ui/Input.vue"
 import Icon from "@/components/Icon.vue"
+import { useUiStore } from "@/stores/ui"
+import { formatJalaliDate, formatNumber } from "@/utils/format"
+
+const { t } = useI18n()
+const ui = useUiStore()
 
 const categories = ref<Category[]>([])
 const name = ref("")
@@ -12,14 +15,16 @@ const slug = ref("")
 const description = ref("")
 const error = ref<string | null>(null)
 const loading = ref(false)
+const creating = ref(false)
+const deletingId = ref<number | null>(null)
 
 async function load() {
   loading.value = true
   error.value = null
   try {
     categories.value = await api.categories()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+  } catch {
+    error.value = t("categories.failedLoad")
   } finally {
     loading.value = false
   }
@@ -28,9 +33,10 @@ async function load() {
 async function create() {
   error.value = null
   if (!name.value.trim()) {
-    error.value = "Enter a category name."
+    error.value = t("categories.nameRequired")
     return
   }
+  creating.value = true
   try {
     await api.createCategory({
       name: name.value.trim(),
@@ -42,77 +48,128 @@ async function create() {
     description.value = ""
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+    error.value = e instanceof Error && e.message ? e.message : t("categories.failedCreate")
+  } finally {
+    creating.value = false
   }
 }
 
 async function remove(cat: Category) {
-  if (!window.confirm(`Delete category "${cat.name}"? Channels will lose this category.`)) return
+  if (!window.confirm(t("categories.deleteConfirm", { name: cat.name }))) return
+  deletingId.value = cat.id
+  error.value = null
   try {
     await api.deleteCategory(cat.id)
     await load()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+  } catch {
+    error.value = t("categories.failedDelete")
+  } finally {
+    deletingId.value = null
   }
+}
+
+function formatCreated(iso: string) {
+  return formatJalaliDate(iso, ui.locale, { year: "numeric", month: "long", day: "numeric" })
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-4xl p-4 sm:p-6">
-    <header class="mb-6">
-      <h1 class="text-2xl font-semibold text-surface-100">Categories</h1>
-      <p class="mt-1 text-sm text-surface-400">Group channels into topics for a cleaner feed.</p>
+  <div class="pg-page">
+    <header class="pg-head">
+      <div>
+        <p class="pg-eyebrow">{{ t("nav.feed") }}</p>
+        <h1>{{ t("categories.title") }}</h1>
+        <p class="pg-sub">{{ t("categories.subtitle") }}</p>
+      </div>
     </header>
 
-    <Card bordered class="mb-6">
-      <div class="text-sm font-medium text-surface-100">Create category</div>
-      <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Input v-model="name" label="Name" placeholder="Technology" @keyup.enter="create" />
-        <Input v-model="slug" label="Slug" placeholder="technology" />
-        <Input v-model="description" label="Description" placeholder="Optional" />
-        <div class="flex items-end">
-          <Button @click="create" :disabled="loading || !name.trim()">Create</Button>
+    <section class="pg-card" aria-labelledby="create-category-title">
+      <h2 id="create-category-title" class="pg-card-title">{{ t("categories.createTitle") }}</h2>
+      <form class="pg-form-grid" @submit.prevent="create">
+        <div class="pg-field">
+          <label class="pg-label" for="category-name">{{ t("categories.nameLabel") }}</label>
+          <input
+            id="category-name"
+            v-model="name"
+            class="pg-input"
+            type="text"
+            :placeholder="t('categories.namePlaceholder')"
+          />
         </div>
-      </div>
-      <p v-if="error" role="alert" class="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{{ error }}</p>
-    </Card>
+        <div class="pg-field">
+          <label class="pg-label" for="category-slug">{{ t("categories.slugLabel") }}</label>
+          <input
+            id="category-slug"
+            v-model="slug"
+            class="pg-input"
+            type="text"
+            dir="ltr"
+            :placeholder="t('categories.slugPlaceholder')"
+          />
+        </div>
+        <div class="pg-field">
+          <label class="pg-label" for="category-description">{{ t("categories.descriptionLabel") }}</label>
+          <input
+            id="category-description"
+            v-model="description"
+            class="pg-input"
+            type="text"
+            :placeholder="t('categories.descriptionPlaceholder')"
+          />
+        </div>
+        <div class="pg-form-action">
+          <button
+            type="submit"
+            class="pg-btn pg-btn-primary"
+            :disabled="loading || creating || !name.trim()"
+          >
+            {{ creating ? t("categories.creating") : t("categories.createButton") }}
+          </button>
+        </div>
+      </form>
+      <p v-if="error" class="pg-alert" role="alert">{{ error }}</p>
+    </section>
 
-    <div v-if="loading" class="space-y-2">
-      <Card v-for="n in 3" :key="n" bordered>
-        <div class="h-4 w-1/3 animate-pulse rounded bg-surface-800"></div>
-      </Card>
+    <div v-if="loading" class="pg-list" aria-busy="true">
+      <div v-for="n in 3" :key="n" class="pg-card pg-skeleton">
+        <div class="pg-skeleton-line w-40" />
+      </div>
     </div>
 
-    <div v-else-if="!categories.length" class="rounded-card border border-dashed border-surface-700 p-12 text-center">
-      <div class="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-800 text-surface-400">
-        <Icon name="folder" :size="24" />
-      </div>
-      <div class="mt-3 font-medium text-surface-200">No categories yet</div>
-      <div class="mt-1 text-sm text-surface-400">Create a category to organize your channels.</div>
+    <div v-else-if="!categories.length" class="pg-empty">
+      <span class="pg-empty-mark" aria-hidden="true"><Icon name="folder" :size="24" /></span>
+      <h2>{{ t("categories.emptyTitle") }}</h2>
+      <p>{{ t("categories.emptyBody") }}</p>
     </div>
 
-    <ul v-else class="space-y-2">
-      <Card
-        v-for="cat in categories"
-        :key="cat.id"
-        bordered
-        class="flex items-center justify-between gap-3 py-3"
-        padding="sm"
-      >
-        <div class="min-w-0">
-          <div class="flex items-center gap-2 font-medium text-surface-100">
-            {{ cat.name }}
-            <span class="text-xs font-normal text-surface-400">/{{ cat.slug }}</span>
+    <ul v-else class="pg-list">
+      <li v-for="cat in categories" :key="cat.id" class="pg-card pg-row-card">
+        <div class="pg-row-main">
+          <div class="pg-row-title">
+            <Icon name="folder" :size="17" />
+            <span dir="auto">{{ cat.name }}</span>
+            <span class="pg-slug" dir="ltr">/{{ cat.slug }}</span>
           </div>
-          <div class="mt-0.5 text-xs text-surface-400">
-            {{ cat.channel_count }} channel{{ cat.channel_count === 1 ? "" : "s" }}
-            <span v-if="cat.description" class="ml-2">· {{ cat.description }}</span>
+          <div class="pg-row-meta">
+            <span>{{ t("categories.channelCount", { count: formatNumber(cat.channel_count, ui.locale) }) }}</span>
+            <span v-if="cat.description">· {{ cat.description }}</span>
+            <span>· {{ formatCreated(cat.created_at) }}</span>
           </div>
         </div>
-        <Button variant="danger" size="sm" @click="remove(cat)">Delete</Button>
-      </Card>
+        <div class="pg-row-actions">
+          <button
+            type="button"
+            class="pg-btn pg-btn-danger pg-btn-sm"
+            :disabled="deletingId === cat.id"
+            @click="remove(cat)"
+          >
+            <Icon name="trash" :size="15" />
+            {{ t("common.delete") }}
+          </button>
+        </div>
+      </li>
     </ul>
   </div>
 </template>

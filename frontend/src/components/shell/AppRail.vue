@@ -1,49 +1,109 @@
 <script setup lang="ts">
 import { computed } from "vue"
 import { RouterLink } from "vue-router"
+import { useI18n } from "vue-i18n"
+import Icon from "@/components/Icon.vue"
 import { useFeedStore } from "@/stores/feed"
+import { useUiStore } from "@/stores/ui"
 import { formatNumber } from "@/utils/format"
 
-const feed = useFeedStore()
-const unread = computed(() => feed.unread)
-const badge = computed(() => (unread.value > 99 ? "99+" : formatNumber(unread.value)))
+defineProps<{ open?: boolean }>()
+const emit = defineEmits<{ (e: "close"): void }>()
 
-const items = [
-  { to: { name: "feed" }, label: "خوراک", path: "M4 6h16M4 12h16M4 18h10", badge: true },
-  { to: { name: "feed", query: { filter: "bm" } }, label: "نشان‌شده‌ها", path: "M6 4h12v17l-6-4-6 4z", badge: false },
-  { to: { name: "channels" }, label: "کانال‌ها", path: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4", badge: false },
-  { to: { name: "categories" }, label: "دسته‌ها", path: "M3 7h7l2 2h9v10H3z", badge: false },
-  { to: { name: "sync" }, label: "همگام‌سازی", path: "M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4M5 3v4h4M19 21v-4h-4", badge: false },
-]
+const { t } = useI18n()
+const feed = useFeedStore()
+const ui = useUiStore()
+
+const items = computed(() => [
+  { name: "feed", label: t("nav.feed"), icon: "feed", badge: true },
+  { name: "channels", label: t("nav.channels"), icon: "channels", badge: false },
+  { name: "categories", label: t("nav.categories"), icon: "folder", badge: false },
+  { name: "sync", label: t("nav.sync"), icon: "sync", badge: false },
+  { name: "telegram-setup", label: t("nav.telegramSetup"), icon: "telegram", badge: false },
+])
+
+const unread = computed(() => feed.unread)
+const badge = computed(() => (unread.value > 99 ? "99+" : formatNumber(unread.value, ui.locale)))
+const brandMark = computed(() => (ui.locale === "fa" ? "ت" : "T"))
+const tagline = computed(() => (ui.style === "b" ? t("common.taglineFront") : t("common.tagline")))
+const themeLabel = computed(() =>
+  ui.resolvedTheme === "dark" ? t("common.light") : t("common.dark"),
+)
 </script>
 
 <template>
-  <nav class="rail" aria-label="ناوبری">
-    <div class="logo">tf</div>
+  <aside class="sh-rail" :class="{ 'is-open': open }" :aria-label="t('nav.primary')">
+    <div class="sh-rail-head">
+      <RouterLink :to="{ name: 'feed' }" class="sh-brand" @click="emit('close')">
+        <span class="sh-brand-mark" aria-hidden="true">{{ brandMark }}</span>
+        <span class="sh-brand-text">
+          <span class="sh-brand-name">{{ t("common.appName") }}</span>
+          <small class="sh-brand-sub">{{ tagline }}</small>
+        </span>
+      </RouterLink>
+      <button
+        class="sh-icon-btn sh-rail-close"
+        type="button"
+        :aria-label="t('common.closeMenu')"
+        @click="emit('close')"
+      >
+        <Icon name="close" :size="19" />
+      </button>
+    </div>
 
-    <RouterLink
-      v-for="item in items"
-      :key="item.label"
-      :to="item.to"
-      class="nav"
-      active-class="on"
-      :aria-label="item.label"
-      :title="item.label"
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.path" /></svg>
-      <b v-if="unread > 0" id="navUn">{{ badge }}</b>
-    </RouterLink>
-
-    <div class="spacer"></div>
+    <nav class="sh-nav" :aria-label="t('nav.primary')">
+      <RouterLink
+        v-for="item in items"
+        :key="item.name"
+        :to="{ name: item.name }"
+        class="sh-nav-link"
+        active-class="is-active"
+        :title="item.label"
+        @click="emit('close')"
+      >
+        <Icon :name="item.icon" :size="18" />
+        <span class="sh-nav-label">{{ item.label }}</span>
+        <b v-if="item.badge && unread > 0" class="sh-nav-badge">{{ badge }}</b>
+      </RouterLink>
+    </nav>
 
     <RouterLink
       :to="{ name: 'settings' }"
-      class="nav"
-      active-class="on"
-      aria-label="تنظیمات"
-      title="تنظیمات"
+      class="sh-nav-link sh-nav-settings"
+      active-class="is-active"
+      :title="t('nav.settings')"
+      @click="emit('close')"
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z" /></svg>
+      <Icon name="settings" :size="18" />
+      <span class="sh-nav-label">{{ t("nav.settings") }}</span>
     </RouterLink>
-  </nav>
+
+    <div class="sh-rail-foot">
+      <button
+        type="button"
+        class="sh-foot-btn"
+        :aria-label="themeLabel"
+        :title="themeLabel"
+        @click="ui.toggleTheme()"
+      >
+        <svg class="ico-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8" />
+        </svg>
+        <svg class="ico-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+          <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
+        </svg>
+        <span>{{ themeLabel }}</span>
+      </button>
+      <button
+        type="button"
+        class="sh-foot-btn sh-lang-btn"
+        :aria-label="t('common.switchLanguage')"
+        :title="t('common.switchLanguage')"
+        @click="ui.toggleDir()"
+      >
+        <span aria-hidden="true">{{ ui.locale === "fa" ? "EN" : "فا" }}</span>
+      </button>
+    </div>
+  </aside>
 </template>

@@ -3,7 +3,7 @@ import type { RouteRecordRaw } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
 
 const routes: RouteRecordRaw[] = [
-  { path: "/", name: "feed", component: () => import("@/pages/FeedView.vue"), meta: { requiresAuth: true } },
+  { path: "/", name: "feed", component: () => import("@/pages/FeedView.vue"), meta: { requiresAuth: true, fullscreen: true } },
   { path: "/login", name: "login", component: () => import("@/pages/LoginView.vue"), meta: { guestOnly: true } },
   { path: "/setup", name: "setup", component: () => import("@/pages/SetupView.vue"), meta: { guestOnly: true } },
   { path: "/telegram-setup", name: "telegram-setup", component: () => import("@/pages/TelegramSetupView.vue"), meta: { requiresAuth: true } },
@@ -11,6 +11,12 @@ const routes: RouteRecordRaw[] = [
   { path: "/categories", name: "categories", component: () => import("@/pages/CategoriesView.vue"), meta: { requiresAuth: true } },
   { path: "/sync", name: "sync", component: () => import("@/pages/SyncView.vue"), meta: { requiresAuth: true } },
   { path: "/settings", name: "settings", component: () => import("@/pages/SettingsView.vue"), meta: { requiresAuth: true } },
+  {
+    path: "/sample",
+    name: "sample",
+    component: () => import("@/pages/SampleView.vue"),
+    meta: { requiresAuth: true, bare: true },
+  },
   { path: "/:pathMatch(.*)*", redirect: "/" },
 ]
 

@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
+import { useI18n } from "vue-i18n"
 import { api, ApiError } from "@/api/client"
-import Card from "@/components/ui/Card.vue"
-import Button from "@/components/ui/Button.vue"
-import Input from "@/components/ui/Input.vue"
-import Badge from "@/components/ui/Badge.vue"
 import Icon from "@/components/Icon.vue"
+import { useUiStore } from "@/stores/ui"
+import { formatNumber } from "@/utils/format"
+import { useToast } from "@/composables/useToast"
 
+const { t } = useI18n()
+const ui = useUiStore()
 const router = useRouter()
+const { show } = useToast()
+
 const error = ref<string | null>(null)
 const loading = ref(false)
 const step = ref<"credentials" | "phone" | "code" | "password" | "done">("credentials")
@@ -28,6 +32,12 @@ const needsPassword = ref(false)
 const steps = ["credentials", "phone", "code", "password"] as const
 const stepIndex = computed(() => Math.max(0, steps.indexOf(step.value as (typeof steps)[number])))
 const progress = computed(() => (step.value === "done" ? steps.length : stepIndex.value + 1))
+const progressLabel = computed(() =>
+  t("telegramSetup.progressLabel", {
+    current: formatNumber(progress.value, ui.locale),
+    total: formatNumber(steps.length, ui.locale),
+  }),
+)
 
 async function loadStatus() {
   error.value = null
@@ -44,8 +54,8 @@ async function loadStatus() {
     else if (needsCode.value) step.value = "phone"
     else if (needsPassword.value) step.value = "password"
     else step.value = "credentials"
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed to load status"
+  } catch {
+    error.value = t("telegramSetup.errorStatus")
   } finally {
     loading.value = false
   }
@@ -57,13 +67,13 @@ async function saveCredentials() {
   try {
     const id = parseInt(apiId.value, 10)
     if (!id || apiHash.value.length < 10) {
-      error.value = "Enter a valid API ID and API Hash from https://my.telegram.org/apps"
+      error.value = t("telegramSetup.errorInvalidCredentials")
       return
     }
     await api.telegramSetup({ api_id: id, api_hash: apiHash.value })
     await loadStatus()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed to save credentials"
+  } catch {
+    error.value = t("telegramSetup.errorSave")
   } finally {
     loading.value = false
   }
@@ -74,13 +84,13 @@ async function sendCode() {
   loading.value = true
   try {
     if (!phone.value.startsWith("+") || phone.value.length < 7) {
-      error.value = "Enter phone with country code, e.g. +989123456789"
+      error.value = t("telegramSetup.errorInvalidPhone")
       return
     }
     await api.telegramConnectStart({ phone: phone.value })
     step.value = "code"
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed to send code"
+  } catch {
+    error.value = t("telegramSetup.errorSend")
   } finally {
     loading.value = false
   }
@@ -100,7 +110,7 @@ async function verifyCode() {
     if (e instanceof ApiError && e.status === 400 && e.message === "Two-step verification password required.") {
       step.value = "password"
     } else {
-      error.value = e instanceof Error ? e.message : "Invalid code"
+      error.value = t("telegramSetup.errorCode")
     }
   } finally {
     loading.value = false
@@ -114,134 +124,231 @@ async function verifyPassword() {
     await api.telegramConnectPassword({ password: password.value })
     step.value = "done"
     authorized.value = true
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Invalid password"
+  } catch {
+    error.value = t("telegramSetup.errorPassword")
   } finally {
     loading.value = false
   }
 }
 
 function finish() {
+  show(t("common.saved"))
   router.push({ name: "channels" })
 }
 
 const showApiFields = computed(() => step.value === "credentials" && !configured.value)
+
+onMounted(loadStatus)
 </script>
 
 <template>
-  <div class="py-8">
-    <div class="mx-auto w-full max-w-md">
-      <div class="mb-8 text-center">
-        <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-dark text-white shadow-lg shadow-accent/30">
-          <Icon name="telegram" :size="26" />
+  <div class="pg-page pg-page--narrow">
+    <header class="pg-head pg-head--center">
+      <div>
+        <p class="pg-eyebrow">{{ t("nav.telegramSetup") }}</p>
+        <h1>
+          {{ t("telegramSetup.title") }}
+          <span class="pg-title-note">{{ t("telegramSetup.optional") }}</span>
+        </h1>
+        <p class="pg-sub">{{ t("telegramSetup.subtitle") }}</p>
+      </div>
+    </header>
+
+    <section class="pg-card pg-setup-card" aria-labelledby="tg-setup-step">
+      <div class="pg-setup-progress">
+        <div class="pg-setup-steps" role="progressbar" :aria-valuenow="progress" :aria-valuemin="1" :aria-valuemax="steps.length" :aria-label="progressLabel">
+          <span
+            v-for="(s, i) in steps"
+            :key="s"
+            class="pg-setup-dot"
+            :class="{ 'is-done': i < progress, 'is-current': s === step }"
+          />
         </div>
-        <h1 class="text-xl font-semibold text-surface-100">Telegram Setup <span class="text-sm font-normal text-surface-400">(optional — private channels only)</span></h1>
-        <p class="mt-1 text-sm text-surface-400">Public channels work without Telegram credentials. Connect a Telegram account only if you want to read private/invite channels through MTProto.</p>
+        <span class="pg-setup-progress-label">{{ progressLabel }}</span>
       </div>
 
-      <!-- Step indicator -->
-      <div class="mb-6 flex items-center justify-center gap-2">
-        <template v-for="(s, i) in steps" :key="s">
-          <div
-            class="h-1.5 flex-1 rounded-full transition-colors"
-            :class="i < progress ? 'bg-accent' : 'bg-surface-700'"
-          ></div>
-          <Icon v-if="i < steps.length - 1" name="chevronLeft" :size="14" class="text-surface-600" />
-        </template>
+      <p v-if="error" class="pg-alert" role="alert">{{ error }}</p>
+
+      <div v-if="loading && step === 'credentials' && !configured" class="pg-settings-list" aria-busy="true">
+        <div class="pg-skeleton-line w-40" />
+        <div class="pg-skeleton-line w-70" />
       </div>
 
-      <div v-if="error" role="alert" class="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-        {{ error }}
+      <!-- Step 1: API credentials -->
+      <div v-else-if="step === 'credentials'" class="pg-setup-step">
+        <h2 id="tg-setup-step" class="pg-card-title">{{ t("telegramSetup.stepCredentials") }}</h2>
+        <p class="pg-card-sub">
+          {{ t("telegramSetup.getCredentials") }}
+          <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer" class="pg-link">
+            {{ t("telegramSetup.myTelegramApps") }}
+          </a>{{ t("telegramSetup.getCredentialsSuffix") }}
+        </p>
+
+        <div v-if="showApiFields" class="pg-form">
+          <div class="pg-field">
+            <label class="pg-label" for="tg-api-id">{{ t("telegramSetup.apiId") }}</label>
+            <input
+              id="tg-api-id"
+              v-model="apiId"
+              class="pg-input"
+              type="number"
+              inputmode="numeric"
+              dir="ltr"
+              placeholder="123456"
+            />
+          </div>
+          <div class="pg-field">
+            <label class="pg-label" for="tg-api-hash">{{ t("telegramSetup.apiHash") }}</label>
+            <input
+              id="tg-api-hash"
+              v-model="apiHash"
+              class="pg-input"
+              type="text"
+              dir="ltr"
+              autocomplete="off"
+              placeholder="abcdef1234567890..."
+            />
+          </div>
+        </div>
+
+        <p v-if="configured && !showApiFields" class="pg-setup-ok">
+          <Icon name="check" :size="16" />
+          {{ t("telegramSetup.credentialsConfigured") }}
+        </p>
+
+        <div class="pg-setup-actions">
+          <button
+            v-if="showApiFields"
+            type="button"
+            class="pg-btn pg-btn-primary pg-btn-block"
+            :disabled="loading || !apiId || !apiHash"
+            @click="saveCredentials"
+          >
+            {{ loading ? t("telegramSetup.saving") : t("telegramSetup.saveCredentials") }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="pg-btn pg-btn-primary pg-btn-block"
+            :disabled="loading"
+            @click="step = 'phone'"
+          >
+            {{ t("telegramSetup.continue") }}
+          </button>
+        </div>
       </div>
 
-      <Card bordered class="p-6">
-        <!-- Step 1: API credentials -->
-        <div v-if="step === 'credentials'">
-          <h2 class="text-sm font-semibold text-surface-200">1. Telegram API credentials</h2>
-          <p class="mt-1 text-xs text-surface-400">
-            Get API ID and API Hash at
-            <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer" class="text-accent hover:underline">
-              my.telegram.org/apps
-            </a>
-          </p>
-
-          <div v-if="showApiFields" class="mt-4 space-y-3">
-            <Input v-model="apiId" type="number" label="API ID" placeholder="123456" />
-            <Input v-model="apiHash" label="API Hash" placeholder="abcdef1234567890..." />
-          </div>
-
-          <div v-if="configured && !showApiFields" class="mt-4">
-            <Badge variant="success">API credentials already configured.</Badge>
-          </div>
-
-          <div class="mt-6">
-            <Button
-              v-if="showApiFields"
-              class="w-full"
-              :loading="loading"
-              :disabled="!apiId || !apiHash"
-              @click="saveCredentials"
-            >
-              {{ loading ? "Saving…" : "Save API credentials" }}
-            </Button>
-            <Button v-else class="w-full" :loading="loading" @click="step = 'phone'">Continue</Button>
+      <!-- Step 2: Phone number -->
+      <div v-else-if="step === 'phone'" class="pg-setup-step">
+        <h2 id="tg-setup-step" class="pg-card-title">{{ t("telegramSetup.stepPhone") }}</h2>
+        <p class="pg-card-sub">{{ t("telegramSetup.phoneHelp") }}</p>
+        <div class="pg-form">
+          <div class="pg-field">
+            <label class="pg-label" for="tg-phone">{{ t("telegramSetup.phoneLabel") }}</label>
+            <input
+              id="tg-phone"
+              v-model="phone"
+              class="pg-input"
+              type="tel"
+              inputmode="tel"
+              dir="ltr"
+              autocomplete="tel"
+              :placeholder="t('telegramSetup.phonePlaceholder')"
+            />
           </div>
         </div>
+        <div class="pg-setup-actions pg-setup-actions--split">
+          <button type="button" class="pg-btn pg-btn-line" @click="step = 'credentials'">
+            {{ t("telegramSetup.back") }}
+          </button>
+          <button
+            type="button"
+            class="pg-btn pg-btn-primary"
+            :disabled="loading || !phone"
+            @click="sendCode"
+          >
+            {{ loading ? t("telegramSetup.sending") : t("telegramSetup.sendCode") }}
+          </button>
+        </div>
+      </div>
 
-        <!-- Step 2: Phone number -->
-        <div v-else-if="step === 'phone'" class="space-y-4">
-          <h2 class="text-sm font-semibold text-surface-200">2. Phone number</h2>
-          <p class="text-xs text-surface-400">Enter your phone number with country code.</p>
-          <Input v-model="phone" type="text" label="Phone number" placeholder="+989123456789" />
-          <div class="flex justify-between gap-3 pt-2">
-            <Button variant="outline" @click="step = 'credentials'">Back</Button>
-            <Button :loading="loading" :disabled="!phone" @click="sendCode">
-              {{ loading ? "Sending…" : "Send code" }}
-            </Button>
+      <!-- Step 3: Verification code -->
+      <div v-else-if="step === 'code'" class="pg-setup-step">
+        <h2 id="tg-setup-step" class="pg-card-title">{{ t("telegramSetup.stepCode") }}</h2>
+        <p class="pg-card-sub">{{ t("telegramSetup.codeHelp", { phone }) }}</p>
+        <div class="pg-form">
+          <div class="pg-field">
+            <label class="pg-label" for="tg-code">{{ t("telegramSetup.codeLabel") }}</label>
+            <input
+              id="tg-code"
+              v-model="code"
+              class="pg-input"
+              type="text"
+              inputmode="numeric"
+              dir="ltr"
+              autocomplete="one-time-code"
+              placeholder="12345"
+            />
           </div>
         </div>
+        <div class="pg-setup-actions pg-setup-actions--split">
+          <button type="button" class="pg-btn pg-btn-line" @click="step = 'phone'">
+            {{ t("telegramSetup.back") }}
+          </button>
+          <button
+            type="button"
+            class="pg-btn pg-btn-primary"
+            :disabled="loading || !code"
+            @click="verifyCode"
+          >
+            {{ loading ? t("telegramSetup.verifying") : t("telegramSetup.verifyCode") }}
+          </button>
+        </div>
+      </div>
 
-        <!-- Step 3: Code -->
-        <div v-else-if="step === 'code'" class="space-y-4">
-          <h2 class="text-sm font-semibold text-surface-200">3. Verification code</h2>
-          <p class="text-xs text-surface-400">Enter the code Telegram sent to {{ phone }}.</p>
-          <Input v-model="code" type="text" label="Code" placeholder="12345" />
-          <div class="flex justify-between gap-3 pt-2">
-            <Button variant="outline" @click="step = 'phone'">Back</Button>
-            <Button :loading="loading" :disabled="!code" @click="verifyCode">
-              {{ loading ? "Verifying…" : "Verify code" }}
-            </Button>
+      <!-- Step 4: 2FA password -->
+      <div v-else-if="step === 'password'" class="pg-setup-step">
+        <h2 id="tg-setup-step" class="pg-card-title">{{ t("telegramSetup.stepPassword") }}</h2>
+        <p class="pg-card-sub">{{ t("telegramSetup.passwordHelp") }}</p>
+        <div class="pg-form">
+          <div class="pg-field">
+            <label class="pg-label" for="tg-password">{{ t("telegramSetup.passwordLabel") }}</label>
+            <input
+              id="tg-password"
+              v-model="password"
+              class="pg-input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="••••••••"
+            />
           </div>
         </div>
-
-        <!-- Step 4: 2FA password -->
-        <div v-else-if="step === 'password'" class="space-y-4">
-          <h2 class="text-sm font-semibold text-surface-200">4. Two-step verification</h2>
-          <p class="text-xs text-surface-400">Enter your Telegram 2FA password.</p>
-          <Input v-model="password" type="password" label="Password" placeholder="••••••••" />
-          <div class="flex justify-between gap-3 pt-2">
-            <Button variant="outline" @click="step = 'phone'">Back</Button>
-            <Button :loading="loading" :disabled="!password" @click="verifyPassword">
-              {{ loading ? "Verifying…" : "Verify password" }}
-            </Button>
-          </div>
+        <div class="pg-setup-actions pg-setup-actions--split">
+          <button type="button" class="pg-btn pg-btn-line" @click="step = 'phone'">
+            {{ t("telegramSetup.back") }}
+          </button>
+          <button
+            type="button"
+            class="pg-btn pg-btn-primary"
+            :disabled="loading || !password"
+            @click="verifyPassword"
+          >
+            {{ loading ? t("telegramSetup.verifying") : t("telegramSetup.verifyPassword") }}
+          </button>
         </div>
+      </div>
 
-        <!-- Done -->
-        <div v-else class="py-6 text-center">
-          <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-full bg-green-500 text-xl font-bold text-white">
-            <Icon name="check" :size="24" />
-          </div>
-          <h2 class="text-sm font-semibold text-surface-200">Connected!</h2>
-          <p class="mt-1 text-xs text-surface-400">TelegramFeed is now connected to your Telegram account.</p>
-          <Button class="mt-6 w-full" @click="finish">Continue to Channels</Button>
-        </div>
-      </Card>
+      <!-- Done -->
+      <div v-else class="pg-setup-done">
+        <span class="pg-setup-check" aria-hidden="true"><Icon name="check" :size="26" /></span>
+        <h2 id="tg-setup-step" class="pg-card-title">{{ t("telegramSetup.doneTitle") }}</h2>
+        <p class="pg-card-sub">{{ t("telegramSetup.doneBody") }}</p>
+        <button type="button" class="pg-btn pg-btn-primary pg-btn-block" @click="finish">
+          {{ t("telegramSetup.finish") }}
+        </button>
+      </div>
+    </section>
 
-      <p class="mt-6 text-center text-xs text-surface-500">
-        API credentials are stored in the application database and are never shown in logs or API responses.
-        This step is optional and only required for private channels.
-      </p>
-    </div>
+    <p class="pg-footnote">{{ t("telegramSetup.footnote") }}</p>
   </div>
 </template>

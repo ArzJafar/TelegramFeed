@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest"
 import { mount } from "@vue/test-utils"
+import { createI18n } from "vue-i18n"
+import { createPinia } from "pinia"
 import MediaRecoveryStatus from "./MediaRecoveryStatus.vue"
+import fa from "@/i18n/messages/fa"
 
 const mockStore: {
   status: {
@@ -40,33 +43,41 @@ vi.mock("@/stores/mediaRecovery", () => ({
   useMediaRecoveryStore: () => mockStore,
 }))
 
+function mountStatus() {
+  return mount(MediaRecoveryStatus, {
+    global: {
+      plugins: [createPinia(), createI18n({ legacy: false, locale: "fa", messages: { fa } })],
+    },
+  })
+}
+
 describe("MediaRecoveryStatus", () => {
   it("renders total and state badges", () => {
-    const w = mount(MediaRecoveryStatus)
+    const w = mountStatus()
     expect(w.text()).toContain("بازیابی رسانه")
-    expect(w.text()).toContain("5")
+    expect(w.text()).toContain("۵")
     expect(w.text()).toContain("در صف")
     expect(w.text()).toContain("در حال پردازش")
-    expect(w.text()).toContain("تغییر یافت")
+    expect(w.text()).toContain("دریافت‌شده")
     expect(w.text()).toContain("ناموفق")
     expect(w.text()).toContain("قابل تلاش دوباره")
   })
 
   it("shows last activity when a job exists", () => {
-    const w = mount(MediaRecoveryStatus)
+    const w = mountStatus()
     expect(w.text()).toContain("آخرین فعالیت:")
   })
 
   it("shows loading state when store is loading", async () => {
     mockStore.loading = true
-    const w = mount(MediaRecoveryStatus)
+    const w = mountStatus()
     await w.vm.$nextTick()
     expect(w.text()).toContain("در حال به‌روزرسانی…")
   })
 
   it("shows error when present", async () => {
     mockStore.error = "خطا در اتصال"
-    const w = mount(MediaRecoveryStatus)
+    const w = mountStatus()
     await w.vm.$nextTick()
     expect(w.text()).toContain("خطا در اتصال")
   })

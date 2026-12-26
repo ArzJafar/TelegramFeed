@@ -1,70 +1,169 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { computed, nextTick, onMounted, ref, watch } from "vue"
+import { useI18n } from "vue-i18n"
 import { useRoute, useRouter } from "vue-router"
-import MessageCard from "@/components/MessageCard.vue"
-import { useFeedStore } from "@/stores/feed"
-import { useToast } from "@/composables/useToast"
+import { api, type Channel, type Category, type Post } from "@/api/client"
+import AppearanceDialog from "@/components/AppearanceDialog.vue"
+import FrontPageFeed from "@/components/feed/FrontPageFeed.vue"
+import ReadingRoomFeed from "@/components/feed/ReadingRoomFeed.vue"
+import type { FeedCounts, FeedViewMode } from "@/components/feed/types"
 import { useFeedShortcuts } from "@/composables/useFeedShortcuts"
+import { useToast } from "@/composables/useToast"
+import { useFeedStore } from "@/stores/feed"
+import { useUiStore } from "@/stores/ui"
 import { formatNumber } from "@/utils/format"
-import type { Post } from "@/api/client"
 
-type FeedFilter = "all" | "unread" | "bm"
-
+const { t } = useI18n()
+const ui = useUiStore()
 const feed = useFeedStore()
 const route = useRoute()
 const router = useRouter()
 const { show } = useToast()
-const sentinel = ref<HTMLElement | null>(null)
+
+const channels = ref<Channel[]>([])
+const categories = ref<Category[]>([])
+const metaLoading = ref(true)
+const metaError = ref<string | null>(null)
+
+const view = ref<FeedViewMode>("all")
+const channelId = ref<number | null>(null)
+const categoryId = ref<number | null>(null)
+const selectedKey = ref<string | null>(null)
+const readerOpen = ref(false)
+const showAppearance = ref(false)
 const loadingMore = ref(false)
 
-const channelId = ref<number | undefined>()
-const routeFilter = ref<FeedFilter>("all")
-
-const activeFilter = computed<FeedFilter>(() => {
-  if (feed.bookmarked === true) return "bm"
-  if (feed.is_read === false) return "unread"
-  return "all"
+const counts = ref<FeedCounts>({
+  total: 0,
+  unread: 0,
+  bookmarked: 0,
+  channels: {},
+  categories: {},
 })
 
-const countLabel = computed(() => {
-  if (feed.loading && !feed.items.length) return "در حال بارگذاری…"
-  return feed.total ? `${formatNumber(feed.total)} پست` : "پستی یافت نشد"
+const postKey = (post: Post) => `${post.channel_id}:${post.message_id}`
+
+const selectedPost = computed<Post | null>(() => {
+  if (!feed.items.length) return null
+  return (
+    feed.items.find((post) => postKey(post) === selectedKey.value) ??
+    feed.items[0] ??
+    null
+  )
 })
 
-function resolveFilter(value: unknown): FeedFilter {
-  if (value === "unread" || value === "bm") return value
+const hasMore = computed(() => feed.page < feed.pages)
+
+const heading = computed(() => {
+  if (channelId.value != null) {
+    return channels.value.find((c) => c.id === channelId.value)?.title ?? t("feed.allPosts")
+  }
+  if (categoryId.value != null) {
+    return categories.value.find((c) => c.id === categoryId.value)?.name ?? t("feed.allCategories")
+  }
+  if (view.value === "unread") return t("nav.unread")
+  if (view.value === "bookmarked") return t("nav.bookmarks")
+  return t("nav.feed")
+})
+
+const categoryName = computed(
+  () => categories.value.find((c) => c.id === categoryId.value)?.name ?? "",
+)
+
+const emptyTitle = computed(() => {
+  if (view.value === "bookmarked") return t("feed.emptyBookmarksTitle")
+  if (view.value === "unread") return t("feed.emptyUnreadTitle")
+  if (channelId.value != null) return t("feed.emptyChannelTitle")
+  if (categoryId.value != null) return t("feed.emptyCategoryTitle", { name: categoryName.value })
+  return t("feed.emptyAllTitle")
+})
+
+const emptyBody = computed(() => {
+  if (view.value === "bookmarked") return t("feed.emptyBookmarksBody")
+  if (view.value === "unread") return t("feed.emptyUnreadBody")
+  if (channelId.value != null) return t("feed.emptyChannelBody")
+  if (categoryId.value != null) return t("feed.emptyCategoryBody", { name: categoryName.value })
+  return t("feed.emptyAllBody")
+})
+
+function resolveView(raw: unknown): FeedViewMode {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (value === "unread") return "unread"
+  if (value === "bm" || value === "bookmarked") return "bookmarked"
   return "all"
 }
 
-function resolveChannel(value: unknown): number | undefined {
-  const raw = Array.isArray(value) ? value[0] : value
-  const parsed = Number(raw)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+function resolveId(raw: unknown): number | null {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
 }
 
-function storeMatches(channel: number | undefined, filter: FeedFilter) {
-  if (feed.channel_id !== channel) return false
-  if (filter === "all") return feed.is_read === undefined && feed.bookmarked === undefined
-  if (filter === "unread") return feed.is_read === false && feed.bookmarked === undefined
-  return feed.is_read === undefined && feed.bookmarked === true
+function parseRoute() {
+  return {
+    view: resolveView(route.query.filter),
+    channelId: resolveId(route.query.channel),
+    categoryId: resolveId(route.query.category),
+  }
 }
 
-let firstRun = true
+function sameAsLocal(next: { view: FeedViewMode; channelId: number | null; categoryId: number | null }) {
+  return (
+    next.view === view.value &&
+    next.channelId === channelId.value &&
+    next.categoryId === categoryId.value
+  )
+}
 
+async function syncSelection() {
+  if (!feed.items.length) {
+    selectedKey.value = null
+    return
+  }
+  if (!selectedKey.value || !feed.items.some((post) => postKey(post) === selectedKey.value)) {
+    selectedKey.value = postKey(feed.items[0])
+  }
+}
+
+async function applyState(next: {
+  view?: FeedViewMode
+  channelId?: number | null
+  categoryId?: number | null
+  updateRoute?: boolean
+}) {
+  if (next.view !== undefined) view.value = next.view
+  if (next.channelId !== undefined) channelId.value = next.channelId
+  if (next.categoryId !== undefined) categoryId.value = next.categoryId
+
+  feed.channel_id = channelId.value ?? undefined
+  feed.category_id = categoryId.value ?? undefined
+  feed.is_read = view.value === "unread" ? false : undefined
+  feed.bookmarked = view.value === "bookmarked" ? true : undefined
+  feed.page = 1
+  feed.sort = "-sent_at"
+  await feed.fetchFeed()
+  await syncSelection()
+  if (next.updateRoute !== false) await pushQuery()
+}
+
+async function pushQuery() {
+  const query: Record<string, string> = {}
+  if (channelId.value != null) query.channel = String(channelId.value)
+  if (categoryId.value != null) query.category = String(categoryId.value)
+  if (view.value === "unread") query.filter = "unread"
+  else if (view.value === "bookmarked") query.filter = "bm"
+  await router.replace({ name: "feed", query })
+}
+
+let routeInitialized = false
 watch(
-  [() => route.query.channel, () => route.query.filter],
-  ([channel, filter]) => {
-    const nextChannel = resolveChannel(channel)
-    const nextFilter = resolveFilter(filter)
-    channelId.value = nextChannel
-    routeFilter.value = nextFilter
-    if (firstRun) {
-      firstRun = false
-      void feed.applyView(nextChannel, nextFilter)
-      return
-    }
-    if (storeMatches(nextChannel, nextFilter)) return
-    void feed.applyView(nextChannel, nextFilter)
+  () => [route.query.channel, route.query.category, route.query.filter] as const,
+  async () => {
+    if (route.name !== "feed") return
+    const next = parseRoute()
+    if (routeInitialized && sameAsLocal(next)) return
+    routeInitialized = true
+    await applyState(next)
   },
   { immediate: true },
 )
@@ -73,140 +172,282 @@ watch(
   () => feed.pendingPostKey,
   async (key) => {
     if (!key) return
-    const element = await waitForPost(key)
-    if (element) {
-      element.scrollIntoView({ behavior: "smooth", block: "center" })
-      element.focus({ preventScroll: true })
-      feed.pendingPostKey = null
-      return
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      await nextTick()
+      const match = feed.items.find((post) => postKey(post) === key)
+      if (match) {
+        selectedKey.value = key
+        readerOpen.value = true
+        feed.pendingPostKey = null
+        await nextTick()
+        const element = document.querySelector<HTMLElement>(
+          `[data-feed-key="${CSS.escape(key)}"]`,
+        )
+        element?.scrollIntoView({ behavior: "smooth", block: "center" })
+        element?.focus({ preventScroll: true })
+        return
+      }
+      if (!feed.loading && attempt > 2) break
+      await new Promise((resolve) => setTimeout(resolve, 150))
     }
-    show("این پست در صفحهٔ فعلی یافت نشد")
+    show(t("feed.postNotFound"))
     feed.pendingPostKey = null
   },
 )
 
-async function waitForPost(key: string, attempts = 20): Promise<HTMLElement | null> {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    await nextTick()
-    const element = document.querySelector<HTMLElement>(`[data-feed-key="${CSS.escape(key)}"]`)
-    if (element) return element
-    await new Promise((resolve) => setTimeout(resolve, 150))
+async function loadCounts() {
+  try {
+    const base: Array<Promise<{ total: number }>> = [
+      api.feed({ page_size: 1 }),
+      api.feed({ is_read: false, page_size: 1 }),
+      api.feed({ bookmarked: true, page_size: 1 }),
+      ...channels.value.map((channel) =>
+        api.feed({ channel_id: channel.id, is_read: false, page_size: 1 }),
+      ),
+      ...categories.value.map((category) =>
+        api.feed({ category_id: category.id, is_read: false, page_size: 1 }),
+      ),
+    ]
+    const results = await Promise.all(base)
+    const channelCounts: Record<number, number> = {}
+    const categoryCounts: Record<number, number> = {}
+    channels.value.forEach((channel, index) => {
+      channelCounts[channel.id] = results[3 + index]?.total ?? 0
+    })
+    categories.value.forEach((category, index) => {
+      categoryCounts[category.id] = results[3 + channels.value.length + index]?.total ?? 0
+    })
+    counts.value = {
+      total: results[0]?.total ?? 0,
+      unread: results[1]?.total ?? 0,
+      bookmarked: results[2]?.total ?? 0,
+      channels: channelCounts,
+      categories: categoryCounts,
+    }
+  } catch {
+    // Keep the last known counts when a background refresh fails.
   }
-  return null
 }
 
-async function applyFilter(filter: FeedFilter) {
-  await feed.applyView(channelId.value, filter)
-  const query: Record<string, string> = {}
-  if (channelId.value !== undefined) query.channel = String(channelId.value)
-  if (filter !== "all") query.filter = filter
-  await router.replace({ name: "feed", query })
+async function loadMeta() {
+  metaLoading.value = true
+  metaError.value = null
+  try {
+    const [chs, cats] = await Promise.all([api.channels(), api.categories()])
+    channels.value = chs
+    categories.value = cats
+    await loadCounts()
+  } catch {
+    metaError.value = t("channels.failedLoad")
+  } finally {
+    metaLoading.value = false
+  }
 }
 
-function onBookmark(post: Post) {
-  show(post.is_bookmarked ? "از نشانها برداشته شد" : "نشان شد")
-  void feed.toggleBookmark(post)
-}
-
-function onRead(post: Post, isRead: boolean) {
-  void feed.markRead(post, isRead)
-}
-
-function onOpen(post: Post) {
-  if (post.tg_link) window.open(post.tg_link, "_blank", "noopener,noreferrer")
-}
-
-const shortcuts = useFeedShortcuts<Post>({
-  items: feed.items,
-  keyOf: (post) => `${post.channel_id}:${post.message_id}`,
-  onRead: (post) => onRead(post, !post.is_read),
-  onBookmark: (post) => onBookmark(post),
-  onOpen,
+onMounted(() => {
+  void loadMeta()
 })
 
-watch(
-  () => feed.items.length,
-  () => shortcuts.reset(),
-)
+async function refreshAfterAction() {
+  await Promise.all([feed.fetchFeed(), loadCounts(), feed.loadDigest()])
+  await syncSelection()
+}
 
-let observer: IntersectionObserver | null = null
+async function toggleBookmark(post: Post) {
+  const was = post.is_bookmarked
+  try {
+    if (was) {
+      await api.unbookmark(post.channel_id, post.message_id)
+    } else {
+      await api.bookmark(post.channel_id, post.message_id)
+    }
+    show(was ? t("feed.bookmarkRemoved") : t("feed.bookmarkAdded"))
+    await refreshAfterAction()
+  } catch {
+    show(t("feed.saveError"))
+  }
+}
+
+async function markRead(post: Post, isRead: boolean) {
+  try {
+    await api.markRead(
+      [{ channel_id: post.channel_id, message_id: post.message_id }],
+      isRead,
+    )
+    show(isRead ? t("feed.readMarked") : t("feed.unreadMarked"))
+    await refreshAfterAction()
+  } catch {
+    show(t("feed.saveError"))
+  }
+}
 
 async function loadMore() {
-  if (loadingMore.value || feed.loading || feed.page >= feed.pages) return
+  if (loadingMore.value || feed.loading || !hasMore.value) return
   loadingMore.value = true
   try {
     await feed.loadMore()
+    await syncSelection()
   } finally {
     loadingMore.value = false
   }
 }
 
-onMounted(() => {
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void loadMore()
-    },
-    { rootMargin: "240px" },
-  )
-  if (sentinel.value) observer.observe(sentinel.value)
+async function markAllLoaded() {
+  try {
+    const count = await feed.markAllLoadedRead()
+    show(
+      count > 0
+        ? t("feed.markedAll", { count: formatNumber(count, ui.locale) })
+        : t("feed.nothingOnPage"),
+    )
+    await Promise.all([loadCounts(), feed.loadDigest()])
+    await syncSelection()
+  } catch {
+    show(t("feed.saveError"))
+  }
+}
+
+async function startReview() {
+  try {
+    feed.channel_id = undefined
+    feed.category_id = undefined
+    channelId.value = null
+    categoryId.value = null
+    await feed.goOldestUnread()
+    view.value = "unread"
+    if (feed.items[0]) {
+      selectedKey.value = postKey(feed.items[0])
+      readerOpen.value = true
+      show(t("feed.reviewStartedToast"))
+    } else {
+      selectedKey.value = null
+      show(t("feed.nothingUnread"))
+    }
+    await pushQuery()
+  } catch {
+    show(t("feed.saveError"))
+  }
+}
+
+function setView(next: FeedViewMode) {
+  void applyState({ view: next, channelId: null, categoryId: null })
+}
+
+function setChannel(id: number | null) {
+  void applyState({
+    channelId: id,
+    categoryId: null,
+    view: id == null ? view.value : "all",
+  })
+}
+
+function setCategory(id: number | null) {
+  void applyState({
+    categoryId: id,
+    channelId: null,
+    view: "all",
+  })
+}
+
+function resetFilters() {
+  readerOpen.value = false
+  void applyState({ view: "all", channelId: null, categoryId: null })
+}
+
+function selectPost(post: Post) {
+  selectedKey.value = postKey(post)
+}
+
+function openTelegram(post: Post) {
+  if (post.tg_link) window.open(post.tg_link, "_blank", "noopener,noreferrer")
+}
+
+useFeedShortcuts<Post>({
+  items: () => feed.items,
+  keyOf: postKey,
+  onRead: (post) => void markRead(post, !post.is_read),
+  onBookmark: (post) => void toggleBookmark(post),
+  onOpen: openTelegram,
+  onFocus: (post) => {
+    selectedKey.value = postKey(post)
+  },
 })
 
-watch(sentinel, (element) => {
-  if (element) observer?.observe(element)
-})
+// The reader surface changes shape between directions; keep the selected post
+// and route filters, but avoid carrying a stale modal-open state across them.
+watch(
+  () => ui.style,
+  () => {
+    readerOpen.value = false
+  },
+)
 
-onBeforeUnmount(() => {
-  observer?.disconnect()
-})
+function retryFeed() {
+  void feed.fetchFeed().then(() => syncSelection())
+}
+
+const feedProps = computed(() => ({
+  posts: feed.items,
+  channels: channels.value,
+  categories: categories.value,
+  selectedPost: selectedPost.value,
+  selectedKey: selectedKey.value,
+  view: view.value,
+  channelId: channelId.value,
+  categoryId: categoryId.value,
+  heading: heading.value,
+  counts: counts.value,
+  loading: feed.loading,
+  loadingMore: loadingMore.value,
+  error: feed.error,
+  emptyTitle: emptyTitle.value,
+  emptyBody: emptyBody.value,
+  hasMore: hasMore.value,
+  metaLoading: metaLoading.value,
+  metaError: metaError.value,
+  readerOpen: readerOpen.value,
+}))
 </script>
 
 <template>
-  <div class="feed-page">
-    <div class="bar">
-      <div class="seg" role="group" aria-label="فیلتر خوراک">
-        <button type="button" :class="{ on: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="applyFilter('all')">همه</button>
-        <button type="button" :class="{ on: activeFilter === 'unread' }" :aria-pressed="activeFilter === 'unread'" @click="applyFilter('unread')">خوانده‌نشده</button>
-        <button type="button" :class="{ on: activeFilter === 'bm' }" :aria-pressed="activeFilter === 'bm'" @click="applyFilter('bm')">نشان‌شده</button>
-      </div>
-      <span class="count" aria-live="polite">{{ countLabel }}</span>
-    </div>
+  <ReadingRoomFeed
+    v-if="ui.style === 'a'"
+    v-bind="feedProps"
+    @select="selectPost"
+    @update:readerOpen="readerOpen = $event"
+    @view="setView"
+    @channel="setChannel"
+    @category="setCategory"
+    @load-more="loadMore"
+    @retry="retryFeed"
+    @retry-meta="loadMeta"
+    @reset="resetFilters"
+    @bookmark="toggleBookmark"
+    @read="markRead"
+    @start-review="startReview"
+    @mark-all="markAllLoaded"
+    @search="ui.openPalette()"
+    @appearance="showAppearance = true"
+  />
+  <FrontPageFeed
+    v-else
+    v-bind="feedProps"
+    @select="selectPost"
+    @update:readerOpen="readerOpen = $event"
+    @view="setView"
+    @channel="setChannel"
+    @category="setCategory"
+    @load-more="loadMore"
+    @retry="retryFeed"
+    @retry-meta="loadMeta"
+    @reset="resetFilters"
+    @bookmark="toggleBookmark"
+    @read="markRead"
+    @start-review="startReview"
+    @mark-all="markAllLoaded"
+    @search="ui.openPalette()"
+    @appearance="showAppearance = true"
+  />
 
-    <div v-if="feed.loading && !feed.items.length" class="feed-skeletons" aria-busy="true">
-      <div v-for="n in 3" :key="n" class="skeleton"></div>
-    </div>
-
-    <div v-else-if="feed.error" class="empty" role="alert">
-      <h3>خطا در بارگذاری خوراک</h3>
-      <p>{{ feed.error }}</p>
-      <button class="go" style="max-width:240px;margin-inline:auto" type="button" @click="feed.fetchFeed()">تلاش دوباره</button>
-    </div>
-
-    <div v-else-if="!feed.items.length" class="empty">
-<h3>{{ activeFilter === 'bm' ? 'هنوز هیچ پستی نشان‌شده نیست' : activeFilter === 'unread' ? 'همهٔ پستها خوانده شده‌اند' : 'خوراک خالی است' }}</h3>
-      <p>
-        {{ activeFilter === 'all' ? 'کانال‌ها را اضافه کنید یا همگام‌سازی را اجرا کنید تا پیام‌ها اینجا نمایش داده شوند.' : 'فیلتر فعلی نتیجه‌ای ندارد.' }}
-      </p>
-      <button v-if="activeFilter !== 'all'" class="go" style="max-width:240px;margin-inline:auto" type="button" @click="applyFilter('all')">حذف فیلترها</button>
-      <RouterLink v-else to="/channels" class="go" style="max-width:240px;margin-inline:auto">افزودن کانال</RouterLink>
-    </div>
-
-    <div v-else class="feed-list">
-      <MessageCard
-        v-for="post in feed.items"
-        :key="`${post.channel_id}:${post.message_id}`"
-        :post="post"
-        @bookmark="onBookmark"
-        @read="onRead"
-      />
-    </div>
-
-    <div v-if="feed.items.length" class="feed-more-area">
-      <div v-if="feed.page < feed.pages" ref="sentinel" class="sentinel" aria-hidden="true"></div>
-      <div v-if="loadingMore" class="feed-skeletons" aria-busy="true">
-        <div v-for="n in 3" :key="n" class="skeleton"></div>
-      </div>
-      <button v-else-if="feed.page < feed.pages" class="feed-more" type="button" @click="loadMore">نمایش بیشتر</button>
-      <p v-else class="feed-end">همهٔ پستها را دیدید</p>
-    </div>
-  </div>
+  <AppearanceDialog v-model:open="showAppearance" />
 </template>
