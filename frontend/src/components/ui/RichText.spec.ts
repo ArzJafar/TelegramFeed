@@ -34,4 +34,13 @@ describe("RichText sanitization", () => {
     expect(a.attributes("target")).toBe("_blank")
     expect(a.attributes("rel")).toContain("noopener")
   })
+
+  it("unwraps unknown inline tags instead of dropping their text", () => {
+    const w = mount(RichText, {
+      props: { content: "<span>span text</span><tg-spoiler>hidden</tg-spoiler> and <s>gone</s>" },
+    })
+    expect(w.text()).toContain("span text")
+    expect(w.text()).toContain("hidden")
+    expect(w.find("s").text()).toBe("gone")
+  })
 })

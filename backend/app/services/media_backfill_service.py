@@ -15,6 +15,8 @@ Key guarantees:
 """
 
 import logging
+import os
+import random
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,9 +42,6 @@ logger = logging.getLogger("telegramfeed.media_backfill")
 # window or another worker can reclaim it after expiry.
 LEASE_SECONDS = 600
 
-# Maximum consecutive attempts before a job is considered permanently failed.
-DEFAULT_MAX_ATTEMPTS = 5
-
 # States
 STATE_PENDING = "pending"
 STATE_PROCESSING = "processing"
@@ -64,7 +63,7 @@ MARKER_DISCOVERY_VERSION = "media_backfill_discovery_version"
 
 # How often the worker re-runs discovery (seconds). Bounded so we never scan
 # the whole DB on every polling cycle.
-DISCOVERY_INTERVAL_SECONDS = 600
+DISCOVERY_INTERVAL_SECONDS = settings.media_backfill_discovery_interval_seconds
 
 
 class MediaBackfillService:
@@ -118,6 +117,7 @@ class MediaBackfillService:
             select(Post.channel_id, Post.message_id)
             .where(Post.media_type.is_not(None))
             .where(Post.media_file_id.is_(None))
+            .where(Post.channel_id.not_in(select(Channel.id).where(Channel.source == "web")))
             .where(~existing_job)
             .order_by(Post.sent_at.asc())
         )
@@ -136,7 +136,7 @@ class MediaBackfillService:
                     channel_id=channel_id_val,
                     post_message_id=message_id,
                     status=STATE_PENDING,
-                    max_attempts=DEFAULT_MAX_ATTEMPTS,
+                    max_attempts=settings.media_backfill_max_attempts,
                     created_at=now,
                 )
             )
@@ -147,7 +147,9 @@ class MediaBackfillService:
         return created
 
     async def auto_discover(
-        self, interval_seconds: int = DISCOVERY_INTERVAL_SECONDS, limit: int = 200
+        self,
+        interval_seconds: int = DISCOVERY_INTERVAL_SECONDS,
+        limit: int = settings.media_backfill_batch_size,
     ) -> int:
         """Run discovery if due, governed by a durable settings marker.
 
@@ -302,6 +304,11 @@ class MediaBackfillService:
         if channel is None:
             await self._mark_terminal(job, STATE_UNAVAILABLE, "channel not found")
             return STATE_UNAVAILABLE
+        if getattr(channel, "source", None) == "web":
+            await self._mark_terminal(
+                job, STATE_UNAVAILABLE, "web channel photos are handled by tgfeed sync"
+            )
+            return STATE_UNAVAILABLE
 
         # Telegram identity for resolving the channel.
         telegram_identity = channel.username or channel.telegram_id
@@ -342,10 +349,22 @@ class MediaBackfillService:
                 await self._mark_terminal(job, STATE_FAILED, msg)
                 return STATE_FAILED
             run_after = datetime.now(timezone.utc) + timedelta(
-                seconds=min(5 * (2 ** max(job.attempts - 1, 0)), 3600)
+                seconds=self._backoff_seconds(job.attempts)
             )
             await self._mark_retry(job, msg, run_after=run_after)
             return STATE_RETRY_SCHEDULED
+
+    def _backoff_seconds(self, attempts: int) -> int:
+        """Exponential backoff with jitter, clamped to the configured max.
+
+        Jitter (full: random in [0, base*2^attempts]) prevents thundering herds
+        when many jobs recover after a FloodWait or worker restart.
+        """
+        base = settings.media_backoff_base_seconds
+        cap = settings.media_backoff_max_seconds
+        backoff = min(base * (2 ** max(attempts - 1, 0)), cap)
+        jitter = random.uniform(0, backoff)
+        return int(min(backoff + jitter, cap))
 
     async def _download_and_link(
         self,
@@ -425,13 +444,21 @@ class MediaBackfillService:
             media.storage_path = ""
             media.size_bytes = 0
 
-        # Download the media file (outside any long transaction).
+        # Download the media file (outside any long transaction). Write to a
+        # temporary file in the same directory, then atomically replace so a
+        # crash or worker restart never leaves a partially-written file exposed.
         media_dir = Path(settings.media_root) / str(channel.id)
         media_dir.mkdir(parents=True, exist_ok=True)
 
         ext = (mime_type.split("/")[-1] or "bin")[:10]
         dest = media_dir / f"{job.post_message_id}.{ext}"
-        await client.download_media(msg.media, file=str(dest))
+        tmp_dest = media_dir / f".{job.post_message_id}.{ext}.tmp"
+        try:
+            await client.download_media(msg.media, file=str(tmp_dest))
+            os.replace(tmp_dest, dest)
+        except Exception:
+            tmp_dest.unlink(missing_ok=True)
+            raise
 
         size = dest.stat().st_size if dest.exists() else 0
         if size > settings.media_max_size_mb * 1024 * 1024:

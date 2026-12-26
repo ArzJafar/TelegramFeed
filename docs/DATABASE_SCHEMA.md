@@ -86,6 +86,7 @@ Purpose: Registered Telegram public channels.
 | last_sync_error | TEXT | YES | | last error message |
 | synced_message_id | BIGINT | YES | | last message_id synced (resume point) |
 | avatar_url | VARCHAR(1024) | YES | | channel avatar media path/url |
+| source | VARCHAR(20) | NO | | `web` (public channels via tgfeed) or `mtproto` (Telethon/private); default `web` in migration, existing channels with posts remain `mtproto` |
 | created_at | TIMESTAMPTZ | NO | | default now |
 | updated_at | TIMESTAMPTZ | NO | | default now |
 
@@ -134,10 +135,26 @@ Purpose: Metadata for downloaded Telegram media files.
 | height | INTEGER | YES | | image/video height |
 | duration_sec | INTEGER | YES | | audio/video duration |
 | thumbnail_path | VARCHAR(1024) | YES | | relative thumbnail path |
+| source_url | VARCHAR(2048) | YES | | original Telegram CDN URL for web photos (retry source; never served to clients) |
 | created_at | TIMESTAMPTZ | NO | | default now |
 
 Indexes: PK(id), UQ(file_id), sha256 (dedup lookup).
 Rule: No file is written without MIME validation and size-limit check.
+
+### post_media
+Purpose: Ordered media items per post (albums/galleries). Legacy `posts.media_file_id` remains as a
+pointer to the first media item.
+
+| Field | Type | Null | Key | Notes |
+|-------|------|------|-----|-------|
+| id | INTEGER | NO | PK | autoincrement |
+| channel_id | BIGINT | NO | FK | part of composite FK to posts |
+| message_id | BIGINT | NO | FK | part of composite FK to posts |
+| position | INTEGER | NO | | 0-based order within the post |
+| media_id | BIGINT | NO | FK | media.id ON DELETE CASCADE |
+
+Constraints/indexes: UNIQUE(channel_id, message_id, position); FK(channel_id, message_id) ->
+posts(channel_id, message_id) ON DELETE CASCADE; index on media_id.
 
 ### reading_states
 Purpose: Per-user read/unread state per post.
@@ -217,7 +234,10 @@ PK(id). FK(user_id) ON DELETE SET NULL. Index: created_at.
 4. Deleting a channel cascades: its posts, media references, reading_states, bookmarks, and sync state are removed.
 5. Read/unread and bookmark rows exist per user; MVP creates exactly one admin user.
 6. Media files are validated by MIME type and size before being written; no executable MIME types allowed.
-7. `content` is never altered for search; `content_norm` holds the normalized form.
+7. `content` holds sanitized HTML for storage/rendering (web posts are allow-list sanitized on the
+   server); `content_norm` holds the normalized search text.
+8. `channels.source` selects the sync path: `web` uses tgfeed and never touches the Telethon client;
+   `mtproto` uses Telethon. Web media IDs are deterministic (`web:{channel}:{message}:{position}`).
 8. FloodWait: worker pauses the channel until `flood_wait_until`, then retries.
 
 ## 4. Indexes Summary (feed & search performance)

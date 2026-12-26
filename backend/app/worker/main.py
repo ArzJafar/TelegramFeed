@@ -7,6 +7,7 @@ jobs for sync_auto channels.
 """
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from app.models.sync_job import SyncJob
 from app.services.media_backfill_service import MediaBackfillService
 from app.services.sync_service import SyncService
 from app.telegram.sync import SyncService as TelegramSyncService
+from app.tgfeed.sync import WebSyncService
 
 settings = get_settings()
 logger = logging.getLogger("telegramfeed.worker")
@@ -152,12 +154,15 @@ async def _maybe_enqueue_reconcile(session, now: datetime, state: dict) -> None:
 async def _run_job(job: SyncJob) -> None:
     async with SessionLocal() as session:
         # Re-read in this session
-        result = await session.get(SyncJob, job.id)
+        job_id = job.id
+        result = await session.get(SyncJob, job_id)
         if result is None:
             return
         job = result
+        job_attempts = job.attempts or 0
+        job_max_attempts = job.max_attempts or 1
+        job_mode = job.mode
 
-        sync_service = TelegramSyncService(session)
         now = datetime.now(timezone.utc)
 
         try:
@@ -222,7 +227,7 @@ async def _run_job(job: SyncJob) -> None:
                     result.status = "ok"
                     result.error = None
             elif job.mode == "reconcile" or job.channel_id is None:
-                stats = await sync_service.reconcile_all(
+                stats = await TelegramSyncService(session).reconcile_all(
                     limit_per_channel=settings.sync_history_limit
                 )
                 result.status = "ok"
@@ -235,7 +240,16 @@ async def _run_job(job: SyncJob) -> None:
                     result.finished_at = now
                     await session.commit()
                     return
-                stats = await sync_service.sync_channel(channel)
+                if getattr(channel, "source", None) == "web":
+                    stats = await WebSyncService(session).sync_channel(channel)
+                else:
+                    stats = await TelegramSyncService(session).sync_channel(channel)
+                # A sync error path may have rolled back the session, expiring
+                # the SyncJob instance. Re-fetch it in async context before
+                # updating its status.
+                result = await session.get(SyncJob, job_id)
+                if result is None:
+                    return
                 status = stats.get("status")
                 if status == "ok":
                     result.status = "ok"
@@ -253,29 +267,34 @@ async def _run_job(job: SyncJob) -> None:
                         result.run_after = now + timedelta(seconds=60)
                 else:
                     # Permanent/error: retry with backoff or give up.
-                    if job.attempts >= job.max_attempts:
+                    if job_attempts >= job_max_attempts:
                         result.status = "failed"
                     else:
                         result.status = "pending"
                         result.finished_at = None
                         result.lease_until = None
                         result.lease_owner = None
-                        result.run_after = now + timedelta(seconds=_backoff_seconds(job.attempts))
+                        result.run_after = now + timedelta(seconds=_backoff_seconds(job_attempts))
 
             result.finished_at = result.finished_at or now
             await session.commit()
             logger.info(
                 "Sync job %s finished: mode=%s status=%s attempts=%s",
-                job.id,
-                job.mode,
+                job_id,
+                job_mode,
                 result.status,
-                job.attempts,
+                job_attempts,
             )
         except Exception as exc:
-            logger.exception("Sync job %s failed: %s", job.id, exc)
-            job.status = "failed"
-            job.error = str(exc)[:1000]
-            job.finished_at = datetime.now(timezone.utc)
+            logger.exception("Sync job %s failed: %s", job_id, exc)
+            with contextlib.suppress(Exception):
+                await session.rollback()
+            result = await session.get(SyncJob, job_id)
+            if result is None:
+                return
+            result.status = "failed"
+            result.error = str(exc)[:1000]
+            result.finished_at = datetime.now(timezone.utc)
             await session.commit()
 
 

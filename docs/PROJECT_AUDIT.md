@@ -378,8 +378,8 @@ README/CHANGELOG/CONTRIBUTING/SECURITY/CODE_OF_CONDUCT exist and will be kept ac
 ### 12.2 Recommended Phase Order
 
 1. **Phase 0 (audit)** ✓ Complete
-2. **Phase 1: UI/UX Redesign** — modern editorial design, dark/light themes, Persian RTL, responsive
-3. **Phase 2: Feed Experience & Media Rendering** — fix media pipeline, lightbox, lazy loading, albums
+2. **Phase 1: UI/UX Redesign** ✓ Complete
+3. **Phase 2: Feed Experience & Media Rendering** ✓ Complete — media pipeline fixed (ADR-0001), backfill service, worker handling, API media/meta endpoints, frontend lightbox/video/aspect-ratio/media-recovery-status; branch `feature/telegramfeed-next`.
 4. **Phase 3: Media Storage & Cache Management** — configurable retention, cleanup, storage dashboard
 5. **Phase 4: Multi-user & Organizational Support** — RBAC, global vs personal channels, data isolation
 6. **Phase 5: Advanced Settings** — complete configuration center organized into sections

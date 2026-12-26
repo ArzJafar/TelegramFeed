@@ -78,6 +78,18 @@ require_compose_valid() {
   compose config -q >/dev/null 2>&1 || die "Docker Compose configuration is invalid. Run: $COMPOSE_BIN config"
 }
 
+ensure_submodules() {
+  if [[ ! -f vendor/tgfeed/Dockerfile || ! -f vendor/tgfeed/go.mod ]]; then
+    if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      log "Initializing git submodules (vendor/tgfeed)..."
+      git submodule update --init --recursive || die "Failed to initialize git submodules. Run: git submodule update --init --recursive"
+    fi
+  fi
+  if [[ ! -f vendor/tgfeed/Dockerfile || ! -f vendor/tgfeed/go.mod ]]; then
+    die "tgfeed submodule is missing at vendor/tgfeed. Clone with --recurse-submodules or run: git submodule update --init --recursive"
+  fi
+}
+
 # ---------- helpers ----------
 db_migration_revision() {
   # Query the actual applied migration revision from the database (alembic_version table).
@@ -92,7 +104,7 @@ db_migration_revision() {
 }
 
 alembic_head() {
-  grep -E '^revision = ' backend/migrations/versions/*.py 2>/dev/null | tail -1 | sed -E "s/.*revision = '([^']+)'.*/\1/" || true
+  grep -hE '^revision = ' backend/migrations/versions/*.py 2>/dev/null | tail -1 | sed -E "s/.*revision = [\"']([^\"']+)[\"'].*/\1/" || true
 }
 
 # Run a command inside a throwaway container that mounts the named volumes,
@@ -109,6 +121,7 @@ volume_run() {
 cmd_start() {
   require_env
   require_docker
+  ensure_submodules
   require_compose_valid
   step "Starting services"
   compose up -d >/dev/null 2>&1 || compose up -d || die "Failed to start services. Check: ./telegramfeed logs"
@@ -121,8 +134,8 @@ cmd_start() {
     done
     compose run --rm migrate >/dev/null 2>&1 || compose run --rm migrate || die "Migration failed on start. Check: ./telegramfeed logs migrate"
   fi
-  compose up -d api worker >/dev/null 2>&1 || compose up -d api worker || die "Failed to start API/Worker."
-  log "Services started."
+  compose up -d tgfeed api worker >/dev/null 2>&1 || compose up -d tgfeed api worker || die "Failed to start tgfeed/API/Worker."
+  log "Services started (tgfeed, db, api, worker)."
 }
 
 cmd_stop() {
@@ -136,13 +149,14 @@ cmd_stop() {
 cmd_restart() {
   require_env
   require_docker
+  ensure_submodules
   require_compose_valid
   step "Restarting services (recreates containers to apply changed .env)"
   # `compose up -d` recreates containers when compose config (incl. .env
   # interpolation) changes, without rebuilding images. This correctly applies
   # changed environment settings. `docker compose restart` would NOT re-read .env.
-  compose up -d db api worker >/dev/null 2>&1 || compose up -d db api worker || die "Restart failed. Check: ./telegramfeed logs"
-  log "Restarted. Changed .env values are now applied."
+  compose up -d tgfeed db api worker >/dev/null 2>&1 || compose up -d tgfeed db api worker || die "Restart failed. Check: ./telegramfeed logs"
+  log "Restarted services: tgfeed, db, api, worker. Changed .env values are now applied."
 }
 
 # ---------- B. Status ----------
@@ -164,9 +178,15 @@ cmd_status() {
   echo
 
   echo "--- Service state ---"
-  echo "db:        $(svc_running db    && echo running || echo stopped)"
-  echo "api:       $(svc_running api   && echo running || echo stopped)"
+  echo "tgfeed:    $(svc_running tgfeed && echo running || echo stopped)"
+  echo "db:        $(svc_running db     && echo running || echo stopped)"
+  echo "api:       $(svc_running api    && echo running || echo stopped)"
   echo "worker:    $(svc_running worker && echo running || echo stopped)"
+  if compose exec -T tgfeed nc -z 127.0.0.1 8080 >/dev/null 2>&1; then
+    echo "tgfeed API: healthy (internal only, port 8080 not published)"
+  else
+    echo "tgfeed API: NOT REACHABLE"
+  fi
   echo
 
   echo "--- API health ---"
@@ -180,9 +200,9 @@ cmd_status() {
 
   echo "--- Telegram ---"
   if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then
-    echo "API_ID/API_HASH: set in .env (values never printed)"
+    echo "API_ID/API_HASH: set in .env (values never printed; optional, private channels only)"
   else
-    echo "API_ID/API_HASH: not set (sync disabled)"
+    echo "API_ID/API_HASH: not set (optional; public channels work through tgfeed, private channels disabled)"
   fi
   if compose exec -T api sh -c "ls -la /data/session 2>/dev/null" >/dev/null 2>&1; then
     echo "Session volume: accessible"
@@ -223,7 +243,7 @@ cmd_doctor() {
     perms="$(stat -c '%a' .env 2>/dev/null || echo unknown)"
     echo "  .env: exists (permissions: $perms)"
     if [[ "$perms" != "600" ]]; then echo "  .env: WARNING permissions should be 600"; issues=$((issues + 1)); fi
-    for k in API_ID API_HASH SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_DB SESSION_NAME; do
+    for k in SECRET_KEY DATABASE_URL POSTGRES_USER POSTGRES_DB SESSION_NAME; do
       if grep -qE "^${k}=" .env 2>/dev/null; then
         local val
         val="$(env_get "$k")"
@@ -232,6 +252,16 @@ cmd_doctor() {
         echo "    $k: MISSING"; issues=$((issues + 1))
       fi
     done
+    if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then
+      echo "    API_ID/API_HASH: set (optional; private channels only)"
+    else
+      echo "    API_ID/API_HASH: not set (optional; private channels only)"
+    fi
+    if [[ -n "$(env_get TGFEED_URL)" ]]; then
+      echo "    TGFEED_URL: set"
+    else
+      echo "    TGFEED_URL: empty in .env (Compose default http://tgfeed:8080 will be used)"
+    fi
   else
     echo "  .env: NOT FOUND"; issues=$((issues + 1))
   fi
@@ -239,9 +269,15 @@ cmd_doctor() {
 
   echo "[4/15] Container states"
   compose ps 2>/dev/null || true
-  echo "  db:        $(svc_running db    && echo running || echo stopped)"
-  echo "  api:       $(svc_running api   && echo running || echo stopped)"
+  echo "  tgfeed:    $(svc_running tgfeed && echo running || echo stopped)"
+  echo "  db:        $(svc_running db     && echo running || echo stopped)"
+  echo "  api:       $(svc_running api    && echo running || echo stopped)"
   echo "  worker:    $(svc_running worker && echo running || echo stopped)"
+  if [[ -d vendor/tgfeed && -f vendor/tgfeed/Dockerfile ]]; then
+    echo "  vendor/tgfeed submodule: present"
+  else
+    echo "  vendor/tgfeed submodule: MISSING"; issues=$((issues + 1))
+  fi
   echo
 
   echo "[5/15] API health and readiness"
@@ -257,8 +293,14 @@ cmd_doctor() {
   echo "  alembic_version: $rev  (source-tree head: ${head:-unknown})"
 
   echo "[8/15] Required volume mounts"
+  local vols v
+  vols="$(docker volume ls --format '{{.Name}}' 2>/dev/null || true)"
   for v in telegramfeed_db_data telegramfeed_media telegramfeed_session; do
-    if docker volume inspect "$v" >/dev/null 2>&1; then echo "  volume $v: present"; else echo "  volume $v: MISSING"; issues=$((issues + 1)); fi
+    if grep -Eq "(^|_)${v}$" <<< "$vols"; then
+      echo "  volume $v: present"
+    else
+      echo "  volume $v: MISSING"; issues=$((issues + 1))
+    fi
   done
   echo
 
@@ -274,14 +316,32 @@ cmd_doctor() {
   fi
   echo
 
-  echo "[11/15] Worker configuration and runtime health"
+  echo "[11/15] Worker and tgfeed runtime health"
   if svc_running worker; then echo "  worker: running"; else echo "  worker: not running"; issues=$((issues + 1)); fi
-  if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then echo "  Telegram credentials: configured"; else echo "  Telegram credentials: not configured (sync disabled)"; fi
+  if svc_running tgfeed; then echo "  tgfeed: running"; else echo "  tgfeed: not running"; issues=$((issues + 1)); fi
+  if compose exec -T tgfeed nc -z 127.0.0.1 8080 >/dev/null 2>&1; then
+    echo "  tgfeed API (internal :8080): reachable"
+  else
+    echo "  tgfeed API (internal :8080): NOT REACHABLE"; issues=$((issues + 1))
+  fi
+  if [[ -n "$(env_get API_ID)" && -n "$(env_get API_HASH)" ]]; then
+    echo "  Telegram credentials: configured (optional; private channels only)"
+  else
+    echo "  Telegram credentials: not configured (optional; public channels use tgfeed)"
+  fi
   echo
 
   echo "[12/15] Port conflicts"
   local port="${API_PORT:-8000}"
-  if have ss && ss -lntu 2>/dev/null | grep -q ":${port} "; then echo "  port $port: IN USE"; issues=$((issues + 1)); else echo "  port $port: available"; fi
+  if have ss && ss -lntu 2>/dev/null | grep -q ":${port} "; then
+    if curl -fsS "${BASE_URL}/api/v1/health" >/dev/null 2>&1; then
+      echo "  port $port: in use by TelegramFeed API (expected)"
+    else
+      echo "  port $port: IN USE by another process"; issues=$((issues + 1))
+    fi
+  else
+    echo "  port $port: available"
+  fi
   echo
 
   echo "[13/15] .env required configuration keys"
@@ -299,9 +359,11 @@ cmd_doctor() {
   echo "=== Doctor complete: $issues issue(s) found ==="
   if [[ "$issues" -gt 0 ]]; then
     echo "Review the items above. Common fixes:"
-    echo "  - Empty API_ID/API_HASH: ./telegramfeed telegram setup"
+    echo "  - Private channels only need API_ID/API_HASH: ./telegramfeed telegram setup"
+    echo "  - tgfeed submodule missing: git submodule update --init --recursive"
     echo "  - Stale env in containers: ./telegramfeed restart"
     echo "  - API not ready: ./telegramfeed logs api"
+    echo "  - tgfeed not healthy: ./telegramfeed logs tgfeed"
     echo "  - DB not ready: ./telegramfeed logs db"
     return 1
   fi
@@ -314,6 +376,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 cmd_update() {
   require_env
   require_docker
+  ensure_submodules
   require_compose_valid
   step "Verifying current installation"
   if ! svc_running db; then
@@ -336,8 +399,8 @@ cmd_update() {
     compose run --rm migrate || die "Migration failed. Update aborted. Volumes preserved. Database may be partially migrated; restore from backup if needed."
   fi
 
-  step "Recreating API and Worker with new images"
-  compose up -d --build api worker >/dev/null 2>&1 || compose up -d --build api worker || die "Failed to recreate API/Worker."
+  step "Recreating tgfeed, API and Worker with new images"
+  compose up -d --build tgfeed api worker >/dev/null 2>&1 || compose up -d --build tgfeed api worker || die "Failed to recreate tgfeed/API/Worker."
 
   step "Waiting for API readiness"
   local ready=0 i
@@ -384,7 +447,7 @@ cmd_backup() {
 
   # Stop API and Worker so the Telegram session (SQLite + WAL) and media are not
   # concurrently written while being archived. PostgreSQL stays up for pg_dump.
-  compose stop api worker >/dev/null 2>&1 || true
+  compose stop tgfeed api worker >/dev/null 2>&1 || true
 
   # 1. PostgreSQL database dump (consistent custom format).
   log "Dumping PostgreSQL database..."
@@ -423,7 +486,7 @@ cmd_backup() {
   fi
 
   # Restart services we stopped.
-  compose start api worker >/dev/null 2>&1 || true
+  compose start tgfeed api worker >/dev/null 2>&1 || true
 
   # Validate: must not silently succeed if any component was omitted.
   if [[ ${#missing[@]} -gt 0 ]]; then
@@ -512,7 +575,7 @@ cmd_restore() {
 
   # Stop services that could modify restored data. Keep PostgreSQL available.
   step "Stopping API and Worker"
-  compose stop api worker >/dev/null 2>&1 || true
+  compose stop tgfeed api worker >/dev/null 2>&1 || true
 
   # 8. Restore PostgreSQL (db must stay up).
   step "Restoring PostgreSQL database"
@@ -559,7 +622,7 @@ cmd_restore() {
 
   # 12. Recreate and start services.
   step "Recreating and starting services"
-  compose up -d db api worker >/dev/null 2>&1 || compose up -d db api worker || die "Failed to start services after restore."
+  compose up -d tgfeed db api worker >/dev/null 2>&1 || compose up -d tgfeed db api worker || die "Failed to start services after restore."
 
   # 13. Verify readiness and data integrity.
   step "Verifying readiness and data integrity"
@@ -589,7 +652,16 @@ cmd_restore() {
 
 cmd_logs() {
   local svc="${1:-}"
-  if [[ -n "$svc" ]]; then compose logs --tail=200 "$svc"; else compose logs --tail=200; fi
+  # Any Compose service works, including: api, worker, tgfeed, db, migrate.
+  if [[ -n "$svc" ]]; then
+    case "$svc" in
+      api|worker|tgfeed|db|migrate) ;;
+      *) warn "Unknown service '$svc' (expected: api, worker, tgfeed, db, migrate)" ;;
+    esac
+    compose logs --tail=200 "$svc"
+  else
+    compose logs --tail=200
+  fi
 }
 
 # ---------- Telegram ----------
@@ -721,7 +793,7 @@ cmd_uninstall() {
 # ---------- usage / dispatch ----------
 usage() {
   echo "TelegramFeed management commands:"
-  echo "  start | stop | restart | status | logs [service]"
+  echo "  start | stop | restart | status | logs [service]   (api|worker|tgfeed|db)"
   echo "  doctor"
   echo "  update"
   echo "  backup [file] | restore <file>"

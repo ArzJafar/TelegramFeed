@@ -62,6 +62,7 @@ onMounted(load)
               <div class="text-xs text-surface-400">
                 status: {{ ch.last_sync_status || "never" }}
                 <span v-if="ch.last_sync_at" class="ml-2">· last success: {{ new Date(ch.last_sync_at).toLocaleString() }}</span>
+                <span v-if="ch.source" class="ml-2">· source: {{ ch.source === "mtproto" ? "Telegram" : "Public web" }}</span>
                 <span v-if="ch.last_sync_error" class="ml-2 text-red-300">· {{ ch.last_sync_error }}</span>
               </div>
             </div>

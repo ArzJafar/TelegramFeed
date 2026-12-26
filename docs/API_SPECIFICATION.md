@@ -93,14 +93,16 @@ Future: full user CRUD (multi-user, post-MVP).
 **C2 request body:**
 ```json
 {
-  "username": "@channelname",       // or URL
+  "username": "@channelname",       // or public t.me/ or t.me/s/ URL
   "category_id": 1,
   "description": "user note",
   "sync_auto": true,
   "sync_history_limit": 200
 }
 ```
-The API resolves the username/URL via Telethon (in worker) and stores Telegram `id`, `title`, `username`, `url`.
+Public usernames/links are normalized and default to `source = "web"` (tgfeed; no Telegram
+credentials needed). Private/invite links (`t.me/+...`, `joinchat`, `/c/`) remain `source =
+"mtproto"` and are resolved via Telethon when Telegram is configured. Response includes `source`.
 
 **C2 response:** channel object including `sync_state`.
 
@@ -135,14 +137,16 @@ The API resolves the username/URL via Telethon (in worker) and stores Telegram `
   "content": "...",
   "content_preview": "...",
   "media_type": "photo",
-  "media": { "id", "mime_type", "size_bytes", "storage_path", "thumbnail_path" } | null,
+  "media": { "file_id", "original_name", "mime_type", "size_bytes", ... } | null,
+  "media_items": [ /* ordered album/gallery items */ ],
+  "media_list": [ /* alias of media_items */ ],
   "views": 100,
   "forwards": 5,
   "replies": 2,
   "is_read": false,
   "is_bookmarked": false,
   "tg_link": "https://t.me/channel/456",
-  "channel": { "id", "title", "username", "category": {...} }
+  "channel": { "id", "title", "username", "source", "category": {...} }
 }
 ```
 

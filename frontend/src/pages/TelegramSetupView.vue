@@ -135,8 +135,8 @@ const showApiFields = computed(() => step.value === "credentials" && !configured
         <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-gradient-to-br from-accent to-accent-dark text-white shadow-lg shadow-accent/30">
           <Icon name="telegram" :size="26" />
         </div>
-        <h1 class="text-xl font-semibold text-surface-100">Telegram Setup</h1>
-        <p class="mt-1 text-sm text-surface-400">Connect TelegramFeed to your Telegram account.</p>
+        <h1 class="text-xl font-semibold text-surface-100">Telegram Setup <span class="text-sm font-normal text-surface-400">(optional — private channels only)</span></h1>
+        <p class="mt-1 text-sm text-surface-400">Public channels work without Telegram credentials. Connect a Telegram account only if you want to read private/invite channels through MTProto.</p>
       </div>
 
       <!-- Step indicator -->
@@ -240,6 +240,7 @@ const showApiFields = computed(() => step.value === "credentials" && !configured
 
       <p class="mt-6 text-center text-xs text-surface-500">
         API credentials are stored in the application database and are never shown in logs or API responses.
+        This step is optional and only required for private channels.
       </p>
     </div>
   </div>

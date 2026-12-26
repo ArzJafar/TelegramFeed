@@ -30,6 +30,7 @@ TEST_TABLE_NAMES = [
     "channels",
     "media",
     "posts",
+    "post_media",
     "reading_states",
     "bookmarks",
     "synchronization_states",

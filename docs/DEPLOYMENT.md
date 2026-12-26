@@ -2,10 +2,11 @@
 
 ## 1. Deployment Model
 
-Docker Compose with three services:
+Docker Compose with four runtime services (plus a one-off migrate service):
 
+- `tgfeed` — unmodified public web-preview sidecar built from the `vendor/tgfeed` submodule; internal port `8080`, no host port.
 - `api` — FastAPI backend (serves API + frontend static files).
-- `worker` — background Telegram synchronization (Telethon).
+- `worker` — background synchronization (tgfeed for public web channels, Telethon for private MTProto channels).
 - `db` — PostgreSQL.
 
 No Redis, RabbitMQ, MinIO, or Elasticsearch is required. Media is stored on local disk. This keeps the system operable on a single Linux server.
@@ -14,7 +15,8 @@ No Redis, RabbitMQ, MinIO, or Elasticsearch is required. Media is stored on loca
 
 | File | Purpose |
 |------|---------|
-| `docker-compose.yml` | Service definitions, volumes, health checks, restart policies |
+| `docker-compose.yml` | Service definitions (incl. tgfeed), volumes, health checks, restart policies |
+| `.gitmodules` / `vendor/tgfeed` | Pinned unmodified tgfeed submodule |
 | `Dockerfile` | Backend image (API + worker entrypoints) |
 | `.dockerignore` | Files excluded from the image |
 | `.env.example` | Configuration template (copy to `.env`) |
@@ -24,6 +26,20 @@ No Redis, RabbitMQ, MinIO, or Elasticsearch is required. Media is stored on loca
 
 ```yaml
 services:
+  tgfeed:
+    build:
+      context: ./vendor/tgfeed
+    image: telegramfeed-tgfeed:local
+    container_name: telegramfeed-tgfeed
+    user: "65534:65534"
+    environment:
+      HTTP_SERVER_PORT: "8080"
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      UNSUPPORTED_MESSAGE_HTML: "<p>TGFEED_UNSUPPORTED</p>"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+    restart: unless-stopped
+
   db:
     image: postgres:16-alpine
     environment:
@@ -64,6 +80,7 @@ services:
       TRUSTED_EMBED_ORIGINS: ${TRUSTED_EMBED_ORIGINS}
       MEDIA_ROOT: /data/media
       SESSION_PATH: /data/session
+      TGFEED_URL: ${TGFEED_URL:-http://tgfeed:8080}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
@@ -90,11 +107,18 @@ services:
     volumes:
       - telegramfeed_media:/data/media
       - telegramfeed_session:/data/session
+    environment:
+      <<: *api-env
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      api:
+        condition: service_started
+      tgfeed:
+        condition: service_started
     restart: unless-stopped
 
 volumes:
@@ -106,6 +130,7 @@ volumes:
 Notes:
 - `api` and `worker` share the same image; different entrypoint.
 - Only the worker holds the Telegram connection; API does not import Telethon.
+- Public channels use tgfeed over an internal Compose network; port `8080` is never published.
 - `migrate` runs Alembic before API/worker start.
 - Persistent volumes: `telegramfeed_db_data`, `telegramfeed_media`, `telegramfeed_session`.
 
@@ -118,7 +143,7 @@ POSTGRES_PASSWORD=change_me_in_production
 POSTGRES_DB=telegramfeed
 API_PORT=8000
 
-# Telegram API (get from https://my.telegram.org/apps)
+# Telegram API (optional; private channels only; https://my.telegram.org/apps)
 API_ID=
 API_HASH=
 SESSION_NAME=telegramfeed_session
@@ -138,6 +163,11 @@ MEDIA_RETENTION_DAYS=
 SYNC_INTERVAL_SECONDS=300
 SYNC_HISTORY_LIMIT=200
 
+# Public channels (tgfeed sidecar, internal only)
+TGFEED_URL=http://tgfeed:8080
+# Optional proxy for tgfeed/worker CDN downloads. Host proxy must NOT be 127.0.0.1.
+HTTPS_PROXY=
+
 # Security
 ENVIRONMENT=development   # or production
 SESSION_COOKIE_SAMESITE=Lax  # Lax | None
@@ -145,17 +175,21 @@ SESSION_COOKIE_SAMESITE=Lax  # Lax | None
 
 ## 5. First-Time Setup
 
-1. `git clone git@github.com:ArzJafar/TelegramFeed.git`
+1. `git clone --recurse-submodules git@github.com:ArzJafar/TelegramFeed.git` (or run `git submodule update --init --recursive`).
 2. `cd TelegramFeed`
-3. `cp .env.example .env` and fill `API_ID`, `API_HASH`, `SECRET_KEY`, `POSTGRES_PASSWORD`.
-4. Obtain Telegram API credentials at https://my.telegram.org/apps (API ID + API Hash).
-5. `docker compose up -d --build`
-6. Open `http://localhost:8000` (or `PUBLIC_BASE_URL`).
-7. First visit: `/auth/setup` creates the administrator account.
-8. Log in, then add a Telegram channel (username or `t.me/...` URL).
-9. Trigger sync; the worker authenticates to Telegram (phone code + optional 2FA) on first run and stores the session in the `telegramfeed_session` volume.
+3. `cp .env.example .env` and fill `SECRET_KEY` and `POSTGRES_PASSWORD` (`API_ID`/`API_HASH` may stay empty for public channels).
+4. `docker compose up -d --build` (or `./setup.sh`).
+5. Open `http://localhost:8000` (or `PUBLIC_BASE_URL`).
+6. First visit: `/auth/setup` creates the administrator account.
+7. Log in, then add a public channel (username or `t.me/...` URL). Public channels sync through tgfeed without Telegram credentials.
+8. **Optional private channels only:** obtain Telegram API credentials at https://my.telegram.org/apps, configure them, connect via `/telegram-setup` or `./telegramfeed telegram connect`, and add private/invite links (they remain `source = "mtproto"`).
 
-**Telegram authentication:** The first worker start needs an interactive verification code sent to the phone number associated with the API account, plus optional 2FA password. This is a one-time interactive step; afterwards the session file persists.
+**Telegram authentication (optional):** Private MTProto channels require an interactive verification code sent to the phone number associated with the API account, plus optional 2FA password. This is a one-time interactive step; afterwards the session file persists in the `telegramfeed_session` volume. Public web channels never require it.
+
+**Public-channel limits:** tgfeed returns only the newest ~20 posts per request (no pagination);
+`SYNC_HISTORY_LIMIT` does not apply to web channels and gaps after downtime may be logged as a
+warning. If a proxy is required for `t.me`/CDN, set `HTTPS_PROXY`; from inside Docker a host proxy
+must be reached via `host.docker.internal` or the gateway IP, not `127.0.0.1`.
 
 ## 6. Reverse Proxy (Nginx / Traefik)
 

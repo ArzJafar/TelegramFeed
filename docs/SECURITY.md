@@ -29,9 +29,9 @@
 | Telegram credentials | API_ID/API_HASH via env only; never logged, never returned by API |
 | Telegram session file | stored in a Docker volume (`/data/session`), file mode `600`, never committed, never exposed to frontend |
 | Input validation | Pydantic schemas on every endpoint; type + length + format checks |
-| XSS | message content stored raw but rendered through a sanitizer; never `v-html` on untrusted content; CSP |
+| XSS | web/tgfeed HTML is allow-list sanitized server-side before storage and rendered through a client allowlist (`RichText.vue`) that unwraps unknown tags; CSP |
 | SQL injection | SQLAlchemy ORM / parameterized queries only; no raw string interpolation |
-| SSRF | no server-side fetching of user-supplied URLs; media served from local storage only |
+| SSRF | user-supplied URLs are not fetched directly; tgfeed is internal-only; web photo downloads allow only HTTPS Telegram CDN hosts (`*.telesco.pe`, `*.telegram-cdn.org`, `*.cdn-telegram.org`), validate every redirect, enforce size limits while streaming, and verify image magic bytes |
 | File upload | MIME validation, extension check, size limit, no executable MIME, unique stored names, path traversal blocked |
 | Path traversal | media `file_id` maps to a controlled relative path under the media root |
 | Rate limiting | per-endpoint rate limits on auth and sync-trigger endpoints |
@@ -39,7 +39,7 @@
 | Iframe embedding | `TRUSTED_EMBED_ORIGINS` allowlist (no wildcards in production); CSP `frame-ancestors` mirrors it |
 | Secrets in images | none; `.env` not committed; secrets injected at runtime |
 | Logging | structured logs; never log credentials, tokens, phone numbers, session data, or auth codes |
-| Container security | non-root user where practical, read-only root filesystem where feasible, resource limits, no privileged mode |
+| Container security | non-root user where practical (tgfeed runs as `65534:65534`), no published tgfeed port, read-only root filesystem where feasible, resource limits, no privileged mode |
 | Backup security | encrypted or access-restricted backup storage; backup includes session file (treat as secret) |
 | Dependency vulnerabilities | Dependabot + `pip-audit`/`safety` in CI; pinned or controlled dependency versions |
 

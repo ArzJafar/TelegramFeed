@@ -7,6 +7,7 @@ from app.models.channel import Channel
 from app.models.media import Media
 from app.models.media_backfill_job import MediaBackfillJob
 from app.models.post import Post
+from app.models.post_media import PostMedia
 from app.models.reading_state import ReadingState
 from app.models.setting import ApplicationSetting
 from app.models.sync_job import SyncJob
@@ -23,6 +24,7 @@ __all__ = [
     "Media",
     "MediaBackfillJob",
     "Post",
+    "PostMedia",
     "ReadingState",
     "SyncJob",
     "SynchronizationState",

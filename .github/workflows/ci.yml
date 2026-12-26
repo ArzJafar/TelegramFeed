@@ -31,6 +31,8 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed_test
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -74,6 +76,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -95,6 +99,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Validate Docker Compose config
         run: docker compose config -q
       - name: Validate setup/CLI shell scripts
@@ -105,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f .env.example
-          for key in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB API_ID API_HASH SECRET_KEY PUBLIC_BASE_URL; do
+          for key in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB API_ID API_HASH SECRET_KEY PUBLIC_BASE_URL TGFEED_URL; do
             grep -q "^${key}=" .env.example || { echo "Missing ${key} in .env.example"; exit 1; }
           done
       - name: Build backend image (includes frontend build)
@@ -132,6 +138,8 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed_test
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -158,6 +166,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

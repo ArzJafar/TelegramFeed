@@ -43,6 +43,7 @@ class ChannelOut(BaseSchema):
     last_sync_error: Optional[str] = None
     synced_message_id: Optional[int] = None
     avatar_url: Optional[str] = None
+    source: str = "mtproto"
 
 
 class SyncTrigger(BaseModel):
