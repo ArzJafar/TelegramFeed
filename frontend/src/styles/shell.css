@@ -19,15 +19,15 @@
 .app-shell *::after {
   box-sizing: border-box;
 }
-.app-shell button {
+:where(.app-shell) button {
   font: inherit;
   color: inherit;
   cursor: pointer;
 }
-.app-shell a {
+:where(.app-shell) a {
   color: inherit;
 }
-.app-shell kbd {
+:where(.app-shell) kbd {
   font-family: var(--font-ui);
   font-size: 10.5px;
   line-height: 1.6;
@@ -397,7 +397,7 @@
   color: var(--ink);
 }
 .sh-shortcuts-text {
-  margin-top: 2px;
+  margin-top: 8px;
 }
 .sh-btn {
   min-height: 38px;
@@ -420,8 +420,12 @@
   border-color: var(--line-strong);
   color: var(--ink);
 }
-.sh-btn:disabled {
-  opacity: 0.5;
+.sh-btn:disabled,
+.sh-btn:disabled:hover {
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
+  opacity: 1;
   cursor: not-allowed;
 }
 .sh-btn-primary {
@@ -434,6 +438,12 @@
   border-color: var(--accent-ink);
   background: var(--accent-ink);
   color: var(--paper);
+}
+.sh-btn-primary:disabled,
+.sh-btn-primary:disabled:hover {
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
 }
 .sh-btn-block {
   width: 100%;

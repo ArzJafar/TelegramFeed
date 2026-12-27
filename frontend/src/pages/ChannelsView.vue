@@ -7,6 +7,7 @@ import BaseSelect from "@/components/base/BaseSelect.vue"
 import Icon from "@/components/Icon.vue"
 import { useUiStore } from "@/stores/ui"
 import { formatJalaliDate, formatNumber, formatTime } from "@/utils/format"
+import { syncStatusKey } from "@/utils/syncLabels"
 import { safeAvatarUrl } from "@/utils/media"
 
 const { t } = useI18n()
@@ -46,7 +47,13 @@ function statusVariant(status: string | null) {
   if (!status) return "muted"
   if (status === "ok") return "ok"
   if (status === "rate_limited") return "warn"
+  if (status === "pending" || status === "running") return "muted"
   return "err"
+}
+
+function statusLabel(status: string) {
+  const key = syncStatusKey(status)
+  return key ? t(key) : status
 }
 
 async function load() {
@@ -233,7 +240,7 @@ onMounted(load)
               class="pg-badge"
               :class="`is-${statusVariant(ch.last_sync_status)}`"
             >
-              {{ ch.last_sync_status }}
+              {{ statusLabel(ch.last_sync_status) }}
             </span>
           </div>
           <div class="pg-channel-meta">

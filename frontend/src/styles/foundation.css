@@ -44,7 +44,10 @@
   outline-offset: 2px;
 }
 .tf-select-trigger:disabled {
-  opacity: 0.55;
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
+  opacity: 1;
   cursor: not-allowed;
 }
 .tf-select-value {
@@ -127,15 +130,24 @@
   z-index: 80;
   background: var(--scrim);
   backdrop-filter: blur(3px);
+  animation: tf-overlay-in 160ms var(--ease);
 }
 .tf-dialog-content {
+  /* Explicit 50% + translate keeps the dialog truly centered and shrink-wrapped
+     on every browser, including RTL layouts and short viewports. */
   position: fixed;
   z-index: 81;
-  inset: 0;
-  margin: auto;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  transform: translate(-50%, -50%);
   width: min(92vw, 540px);
+  max-height: min(86vh, 720px);
   max-height: min(86dvh, 720px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius-dialog);
@@ -144,6 +156,28 @@
   box-shadow: var(--shadow-float);
   font-family: var(--font-ui);
   outline: none;
+  animation: tf-dialog-in 180ms var(--ease);
+}
+@keyframes tf-overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes tf-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tf-dialog-overlay,
+  .tf-dialog-content {
+    animation: none;
+  }
 }
 .tf-dialog-content--sm {
   width: min(92vw, 420px);
@@ -176,8 +210,11 @@
   margin-top: 18px;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 8px;
+}
+.tf-dialog-foot .tf-btn {
+  min-width: 112px;
 }
 
 .tf-icon-btn {
@@ -249,7 +286,64 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.tf-btn:disabled {
-  opacity: 0.5;
+.tf-btn:disabled,
+.tf-btn:disabled:hover {
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
+  opacity: 1;
   cursor: not-allowed;
+}
+
+/* Shared keyboard shortcut list (keycaps stay LTR inside RTL layouts). */
+.tf-keys {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.8;
+}
+.tf-keys li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tf-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.tf-keys li span {
+  margin-inline-start: 2px;
+}
+.tf-keys.is-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 11px;
+}
+.tf-keys.is-compact li {
+  gap: 3px;
+}
+.tf-keys.is-compact kbd {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 9.5px;
 }

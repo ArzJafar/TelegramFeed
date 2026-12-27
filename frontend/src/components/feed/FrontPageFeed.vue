@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n"
 import type { Channel, Category, Post } from "@/api/client"
 import BaseDialog from "@/components/base/BaseDialog.vue"
 import Icon from "@/components/Icon.vue"
+import ShortcutHints from "@/components/ShortcutHints.vue"
 import FeedArticle from "@/components/feed/FeedArticle.vue"
 import FeedMedia from "@/components/feed/FeedMedia.vue"
 import FeedMoreDialog from "@/components/feed/FeedMoreDialog.vue"
@@ -724,11 +725,7 @@ function channelCount(id: number): number {
             >
               {{ t("common.markAllRead") }}
             </button>
-            <p class="keys">
-              <kbd>/</kbd> {{ t("common.search") }} · <kbd>J</kbd> <kbd>K</kbd> ·
-              <kbd>E</kbd> {{ t("post.read") }} · <kbd>B</kbd> {{ t("common.bookmark") }} · <kbd>O</kbd>
-              {{ t("feed.inTelegram") }}
-            </p>
+            <ShortcutHints compact class="keys" />
           </section>
 
           <button type="button" class="front-btn front-btn-line" @click="emit('appearance')">

@@ -14,34 +14,34 @@
 .tf-front *::after {
   box-sizing: border-box;
 }
-.tf-front button {
+:where(.tf-front) button {
   font: inherit;
   color: inherit;
   background: none;
   border: 0;
   cursor: pointer;
 }
-.tf-front a {
+:where(.tf-front) a {
   color: inherit;
 }
-.tf-front img {
+:where(.tf-front) img {
   display: block;
   max-width: 100%;
 }
-.tf-front ul,
-.tf-front ol {
+:where(.tf-front) ul,
+:where(.tf-front) ol {
   list-style: none;
   padding: 0;
   margin: 0;
 }
-.tf-front svg {
+:where(.tf-front) svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.tf-front kbd {
+:where(.tf-front) kbd {
   display: inline-block;
   direction: ltr;
   font-family: var(--font-ui);
@@ -57,7 +57,7 @@
 .tf-front [tabindex="-1"]:focus {
   outline: none;
 }
-.tf-front .search {
+:where(.tf-front) .search {
   box-shadow: none;
   flex: none;
 }
@@ -457,8 +457,12 @@
   background: var(--accent-wash);
   color: var(--accent-ink);
 }
-.front-btn[disabled] {
-  opacity: 0.45;
+.front-btn[disabled],
+.front-btn[disabled]:hover {
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
+  opacity: 1;
   pointer-events: none;
 }
 .front-lead-actions .spacer {
@@ -877,10 +881,6 @@ html[dir="ltr"] .front-rail-channel.is-active .name::before {
   line-height: 2.1;
   color: var(--muted);
 }
-.front-digest .keys kbd {
-  font-size: 9.5px;
-  padding: 0 4px;
-}
 .front-rail > .front-btn {
   width: fit-content;
 }
@@ -1282,12 +1282,22 @@ html[dir="ltr"] .front-rail-channel.is-active .name::before {
     -webkit-line-clamp: 5;
   }
   .front-lead-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-top: 15px;
     gap: 7px;
   }
   .front-lead-actions .front-btn {
+    width: 100%;
     min-height: 44px;
-    padding-inline: 13px;
+    padding-inline: 12px;
+  }
+  .front-lead-actions .front-btn-solid,
+  .front-lead-actions .front-btn-quiet {
+    grid-column: 1 / -1;
+  }
+  .front-lead-actions .front-btn-quiet {
+    justify-content: center;
   }
   .front-lead-actions .spacer {
     display: none;

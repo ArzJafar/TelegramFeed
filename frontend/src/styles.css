@@ -144,6 +144,7 @@
   --mark: var(--bookmark);
   --ok: var(--accent);
   --shadow: 0 1px 2px rgba(20, 26, 24, 0.05), 0 12px 30px -18px rgba(20, 26, 24, 0.24);
+  --shadow-thin: 0 1px 2px rgba(15, 25, 24, 0.08);
   --surface-50: var(--paper);
   --surface-100: var(--paper-2);
   --surface-200: var(--paper-2);
@@ -190,6 +191,8 @@
   --focus: #9e2a2b;
   --scrim: rgba(20, 16, 12, 0.54);
   --shadow-float: 0 30px 80px -32px rgba(20, 16, 12, 0.5);
+  --shadow: 0 1px 2px rgba(30, 20, 12, 0.05), 0 12px 30px -18px rgba(30, 20, 12, 0.24);
+  --shadow-thin: 0 1px 2px rgba(30, 20, 12, 0.1);
   --radius-ui: 2px;
   --radius-card: 2px;
   --radius-media: 2px;
@@ -224,6 +227,7 @@
   --scrim: rgba(2, 6, 6, 0.66);
   --shadow-float: 0 28px 70px -26px rgba(0, 0, 0, 0.8);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 30px -18px rgba(0, 0, 0, 0.55);
+  --shadow-thin: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
 /* ---------------------------------------------------------------------------
@@ -253,6 +257,8 @@
   --focus: #e58b84;
   --scrim: rgba(2, 2, 1, 0.72);
   --shadow-float: 0 32px 90px -30px rgba(0, 0, 0, 0.85);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -18px rgba(0, 0, 0, 0.6);
+  --shadow-thin: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 /* Reader typography settings (set on <html> by the boot script and store) */
