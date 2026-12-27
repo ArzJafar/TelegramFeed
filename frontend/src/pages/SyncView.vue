@@ -1,11 +1,43 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
+import { useI18n } from "vue-i18n"
 import { api, type Channel, type SyncJob } from "@/api/client"
+import Icon from "@/components/Icon.vue"
+import { useToast } from "@/composables/useToast"
+import { useUiStore } from "@/stores/ui"
+import { formatJalaliDate, formatNumber, formatTime } from "@/utils/format"
+
+const { t } = useI18n()
+const ui = useUiStore()
+const { show } = useToast()
 
 const channels = ref<Channel[]>([])
 const jobs = ref<SyncJob[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
+const syncing = ref(false)
+
+function formatStamp(iso: string | null) {
+  if (!iso) return t("common.never")
+  const date = formatJalaliDate(iso, ui.locale, {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  })
+  return `${date} · ${formatTime(iso, ui.locale)}`
+}
+
+function statusVariant(status: string | null) {
+  if (!status) return "muted"
+  if (status === "ok") return "ok"
+  if (status === "rate_limited") return "warn"
+  return "err"
+}
+
+function sourceLabel(ch: Channel) {
+  if (!ch.source) return ""
+  return ch.source === "mtproto" ? t("sync.sourceTelegram") : t("sync.sourceWeb")
+}
 
 async function load() {
   loading.value = true
@@ -14,8 +46,8 @@ async function load() {
     const [st, j] = await Promise.all([api.syncStatus(), api.syncJobs(20)])
     channels.value = st.channels
     jobs.value = j
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+  } catch {
+    error.value = t("sync.failedLoad")
   } finally {
     loading.value = false
   }
@@ -23,65 +55,105 @@ async function load() {
 
 async function reconcile() {
   error.value = null
+  syncing.value = true
   try {
     await api.syncReconcile()
-    setTimeout(load, 2000)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+    show(t("sync.requestSent"))
+    setTimeout(() => void load(), 2000)
+  } catch {
+    error.value = t("sync.failedReconcile")
+  } finally {
+    syncing.value = false
   }
-}
-
-function statusClass(s: string | null) {
-  if (!s) return "bg-surface-800 text-surface-400"
-  if (s === "ok") return "bg-green-500/10 text-green-300"
-  if (s === "rate_limited") return "bg-yellow-500/10 text-yellow-300"
-  return "bg-red-500/10 text-red-300"
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-4xl space-y-6 p-6">
-    <div class="flex items-center justify-between">
-      <h1 class="text-xl font-semibold">Synchronization</h1>
-      <button @click="reconcile" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-dark">
-        Reconcile all
-      </button>
+  <div class="pg-page">
+    <header class="pg-head">
+      <div>
+        <p class="pg-eyebrow">{{ t("nav.sync") }}</p>
+        <h1>{{ t("sync.title") }}</h1>
+        <p class="pg-sub">{{ t("sync.subtitle") }}</p>
+      </div>
+      <div class="pg-head-actions">
+        <button type="button" class="pg-btn pg-btn-line" :disabled="loading" @click="load">
+          <Icon name="sync" :size="16" />
+          {{ t("sync.refresh") }}
+        </button>
+        <button type="button" class="pg-btn pg-btn-primary" :disabled="syncing" @click="reconcile">
+          <Icon name="sync" :size="16" />
+          {{ t("sync.reconcile") }}
+        </button>
+      </div>
+    </header>
+
+    <p v-if="error" class="pg-alert" role="alert">{{ error }}</p>
+
+    <div v-if="loading && !channels.length && !jobs.length" class="pg-list" aria-busy="true">
+      <div v-for="n in 3" :key="n" class="pg-card pg-skeleton">
+        <div class="pg-skeleton-line w-40" />
+        <div class="pg-skeleton-line w-70" />
+      </div>
     </div>
 
-    <div v-if="error" class="rounded-card border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">{{ error }}</div>
-
-    <div v-if="loading" class="text-sm text-surface-400">Loading…</div>
     <template v-else>
-      <div class="space-y-3">
-        <div v-for="ch in channels" :key="ch.id" class="rounded-card border border-surface-800 bg-surface-900 p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="font-medium">{{ ch.title }}</div>
-              <div class="text-xs text-surface-400">
-                status: {{ ch.last_sync_status || "never" }}
-                <span v-if="ch.last_sync_at" class="ml-2">· last success: {{ new Date(ch.last_sync_at).toLocaleString() }}</span>
-                <span v-if="ch.source" class="ml-2">· source: {{ ch.source === "mtproto" ? "Telegram" : "Public web" }}</span>
-                <span v-if="ch.last_sync_error" class="ml-2 text-red-300">· {{ ch.last_sync_error }}</span>
-              </div>
-            </div>
-            <span class="rounded px-2 py-0.5 text-xs" :class="statusClass(ch.last_sync_status)">{{ ch.last_sync_status || "never" }}</span>
-          </div>
+      <section aria-labelledby="sync-channels-title">
+        <h2 id="sync-channels-title" class="pg-section-title">{{ t("sync.channelsTitle") }}</h2>
+        <div v-if="!channels.length" class="pg-empty pg-empty--compact">
+          <span class="pg-empty-mark" aria-hidden="true"><Icon name="channels" :size="22" /></span>
+          <p>{{ t("channels.emptyTitle") }}</p>
         </div>
-      </div>
+        <ul v-else class="pg-list">
+          <li v-for="ch in channels" :key="ch.id" class="pg-card pg-sync-card">
+            <div class="pg-row-main">
+              <div class="pg-row-title">
+                <span dir="auto">{{ ch.title }}</span>
+                <span class="pg-badge" :class="`is-${statusVariant(ch.last_sync_status)}`">
+                  {{ ch.last_sync_status || t("common.never") }}
+                </span>
+              </div>
+              <div class="pg-row-meta">
+                <span>{{ t("sync.statusLabel", { status: ch.last_sync_status || t("common.never") }) }}</span>
+                <span v-if="ch.last_sync_at">· {{ t("sync.lastSuccess", { date: formatStamp(ch.last_sync_at) }) }}</span>
+                <span v-if="sourceLabel(ch)">· {{ t("sync.sourceLabel", { source: sourceLabel(ch) }) }}</span>
+              </div>
+              <p v-if="ch.last_sync_error" class="pg-inline-error" role="alert">{{ ch.last_sync_error }}</p>
+            </div>
+          </li>
+        </ul>
+      </section>
 
-      <div class="text-sm font-medium">Recent sync jobs</div>
-      <ul class="space-y-2">
-        <li v-for="job in jobs" :key="job.id" class="rounded-lg border border-surface-800 bg-surface-900 px-4 py-2 text-sm">
-          <div class="flex items-center justify-between">
-            <span>Job #{{ job.id }} · {{ job.mode }} · channel {{ job.channel_id ?? "all" }}</span>
-            <span class="text-surface-400">{{ job.status }}</span>
-          </div>
-          <div v-if="job.error" class="mt-1 text-xs text-red-300">{{ job.error }}</div>
-        </li>
-        <li v-if="!jobs.length" class="text-sm text-surface-400">No jobs yet.</li>
-      </ul>
+      <section aria-labelledby="sync-jobs-title">
+        <h2 id="sync-jobs-title" class="pg-section-title">{{ t("sync.jobsTitle") }}</h2>
+        <div v-if="!jobs.length" class="pg-empty pg-empty--compact">
+          <span class="pg-empty-mark" aria-hidden="true"><Icon name="clock" :size="22" /></span>
+          <p>{{ t("sync.noJobs") }}</p>
+        </div>
+        <ul v-else class="pg-list pg-list--tight">
+          <li v-for="job in jobs" :key="job.id" class="pg-card pg-job-card">
+            <div class="pg-job-main">
+              <span class="pg-job-meta">
+                {{
+                  t("sync.jobMeta", {
+                    id: formatNumber(job.id, ui.locale),
+                    mode: job.mode,
+                    channel:
+                      job.channel_id != null
+                        ? formatNumber(job.channel_id, ui.locale)
+                        : t("sync.allChannels"),
+                  })
+                }}
+              </span>
+              <span class="pg-job-time">{{ formatStamp(job.created_at) }}</span>
+              <p v-if="job.error" class="pg-inline-error" role="alert">{{ job.error }}</p>
+            </div>
+            <span class="pg-badge" :class="`is-${statusVariant(job.status)}`">{{ job.status }}</span>
+          </li>
+        </ul>
+      </section>
     </template>
   </div>
 </template>

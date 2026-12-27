@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue"
+import { useRouter } from "vue-router"
+import { useI18n } from "vue-i18n"
 import { api, type Setting } from "@/api/client"
-import Card from "@/components/ui/Card.vue"
-import Button from "@/components/ui/Button.vue"
-import Input from "@/components/ui/Input.vue"
+import AppearanceControls from "@/components/AppearanceControls.vue"
+import Icon from "@/components/Icon.vue"
+import { useToast } from "@/composables/useToast"
+import { useAuthStore } from "@/stores/auth"
+
+const { t } = useI18n()
+const auth = useAuthStore()
+const router = useRouter()
+const { show } = useToast()
 
 const settings = ref<Setting[]>([])
 const loading = ref(false)
@@ -21,8 +29,8 @@ async function load() {
   try {
     settings.value = await api.settings()
     draft.value = Object.fromEntries(settings.value.map((s) => [s.key, s.value ?? ""]))
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+  } catch {
+    error.value = t("settings.failedLoad")
   } finally {
     loading.value = false
   }
@@ -36,53 +44,92 @@ async function save() {
       await api.updateSetting(s.key, draft.value[s.key] ?? null)
     }
     await load()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : "Failed"
+    show(t("common.saved"))
+  } catch {
+    error.value = t("settings.failedSave")
   } finally {
     saving.value = false
   }
+}
+
+async function logout() {
+  await auth.logout()
+  await router.push({ name: "login" })
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-3xl p-4 sm:p-6">
-    <header class="mb-6 flex flex-wrap items-center justify-between gap-3">
+  <div class="pg-page pg-page--narrow">
+    <header class="pg-head">
       <div>
-        <h1 class="text-2xl font-semibold text-surface-100">Settings</h1>
-        <p class="mt-1 text-sm text-surface-400">Manage application configuration.</p>
+        <p class="pg-eyebrow">{{ t("nav.settings") }}</p>
+        <h1>{{ t("settings.title") }}</h1>
+        <p class="pg-sub">{{ t("settings.subtitle") }}</p>
       </div>
-      <Button @click="save" :loading="saving" :disabled="!dirty || saving">Save changes</Button>
     </header>
 
-    <div v-if="error" role="alert" class="mb-4 rounded-card border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-      {{ error }}
-    </div>
+    <p v-if="error" class="pg-alert" role="alert">{{ error }}</p>
 
-    <div v-if="loading" class="space-y-3">
-      <Card v-for="n in 4" :key="n" bordered>
-        <div class="h-3 w-1/4 animate-pulse rounded bg-surface-800"></div>
-        <div class="mt-3 h-8 w-full animate-pulse rounded bg-surface-800/60"></div>
-      </Card>
-    </div>
+    <section class="pg-card" aria-labelledby="settings-appearance-title">
+      <h2 id="settings-appearance-title" class="pg-card-title">{{ t("settings.appearanceTitle") }}</h2>
+      <p class="pg-card-sub">{{ t("settings.appearanceHelp") }}</p>
+      <AppearanceControls />
+    </section>
 
-    <div v-else-if="!settings.length" class="rounded-card border border-dashed border-surface-700 p-12 text-center text-sm text-surface-400">
-      No settings available.
-    </div>
-
-    <div v-else class="space-y-3">
-      <Card v-for="s in settings" :key="s.key" bordered>
-        <div class="text-sm font-medium text-surface-100">{{ s.key }}</div>
-        <div class="mt-3">
-          <Input
-            v-model="draft[s.key]"
-            type="text"
-            :label="s.description ? undefined : s.key"
-            :helper="s.description ?? undefined"
-          />
+    <section class="pg-card" aria-labelledby="settings-server-title">
+      <div class="pg-card-head">
+        <div>
+          <h2 id="settings-server-title" class="pg-card-title">{{ t("settings.serverTitle") }}</h2>
+          <p class="pg-card-sub">{{ t("settings.serverHelp") }}</p>
         </div>
-      </Card>
-    </div>
+        <button
+          type="button"
+          class="pg-btn pg-btn-primary"
+          :disabled="!dirty || saving"
+          @click="save"
+        >
+          {{ saving ? t("settings.saving") : t("settings.saveChanges") }}
+        </button>
+      </div>
+
+      <div v-if="loading" class="pg-settings-list" aria-busy="true">
+        <div v-for="n in 4" :key="n" class="pg-settings-row">
+          <div class="pg-skeleton-line w-40" />
+          <div class="pg-skeleton-line w-70" />
+        </div>
+      </div>
+      <div v-else-if="!settings.length" class="pg-empty pg-empty--compact">
+        <span class="pg-empty-mark" aria-hidden="true"><Icon name="settings" :size="22" /></span>
+        <p>{{ t("settings.noSettings") }}</p>
+      </div>
+      <div v-else class="pg-settings-list">
+        <div v-for="s in settings" :key="s.key" class="pg-field">
+          <label class="pg-label pg-label--code" :for="`setting-${s.key}`" dir="ltr">{{ s.key }}</label>
+          <input
+            :id="`setting-${s.key}`"
+            v-model="draft[s.key]"
+            class="pg-input"
+            type="text"
+            :aria-describedby="s.description ? `setting-${s.key}-hint` : undefined"
+          />
+          <p v-if="s.description" :id="`setting-${s.key}-hint`" class="pg-hint">{{ s.description }}</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="pg-card" aria-labelledby="settings-account-title">
+      <h2 id="settings-account-title" class="pg-card-title">{{ t("settings.accountTitle") }}</h2>
+      <p class="pg-card-sub">
+        {{ t("settings.signedInAs", { username: auth.user?.username ?? "" }) }}
+      </p>
+      <div class="pg-account-actions">
+        <button type="button" class="pg-btn pg-btn-danger" @click="logout">
+          <Icon name="logout" :size="16" />
+          {{ t("settings.logout") }}
+        </button>
+      </div>
+    </section>
   </div>
 </template>

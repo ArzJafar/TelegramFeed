@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
-import { useFeedStore } from "@/stores/feed"
-import { useToast } from "@/composables/useToast"
-import { formatNumber } from "@/utils/format"
+import { useI18n } from "vue-i18n"
 import MediaRecoveryStatus from "@/components/MediaRecoveryStatus.vue"
+import { useToast } from "@/composables/useToast"
+import { useFeedStore } from "@/stores/feed"
+import { useUiStore } from "@/stores/ui"
+import { formatNumber } from "@/utils/format"
 
+const { t } = useI18n()
+const ui = useUiStore()
 const feed = useFeedStore()
 const { show } = useToast()
 const marking = ref(false)
@@ -15,14 +19,14 @@ const maxCount = computed(() => feed.digestChannels.reduce((max, channel) => Mat
 
 async function catchUp() {
   if (!unread.value) {
-    show("خوانده‌نشده‌ای نیست")
+    show(t("feed.nothingUnread"))
     return
   }
   try {
     await feed.goOldestUnread()
-    show("شروع مرور خوانده‌نشده‌ها")
+    show(t("feed.reviewStarted"))
   } catch {
-    show("Couldn't save. Try again", 4000)
+    show(t("feed.saveError"), 4000)
   }
 }
 
@@ -30,9 +34,13 @@ async function markPage() {
   marking.value = true
   try {
     const count = await feed.markAllLoadedRead()
-    show(count > 0 ? `${formatNumber(count)} مورد در این صفحه خوانده شد` : "در این صفحه چیزی برای خواندن نیست")
+    show(
+      count > 0
+        ? t("feed.pageMarked", { count: formatNumber(count, ui.locale) })
+        : t("feed.nothingOnPage"),
+    )
   } catch {
-    show("Couldn't save. Try again", 4000)
+    show(t("feed.saveError"), 4000)
   } finally {
     marking.value = false
   }
@@ -40,22 +48,34 @@ async function markPage() {
 </script>
 
 <template>
-  <aside class="panel" aria-label="دسته‌بندی">
-    <div class="card">
-      <h3>مرور امروز</h3>
-      <div class="big">{{ feed.digestLoading ? "…" : formatNumber(unread) }}</div>
-      <p>
-        {{ feed.digestLoading ? "در حال بارگذاری…" : unread > 0 ? `حدود ${formatNumber(eta)} دقیقه تا به‌روز شدن` : "همه‌چیز را خوانده‌اید" }}
+  <aside class="sh-panel" :aria-label="t('feed.digestTitle')">
+    <section class="sh-card sh-digest-card">
+      <h2 class="sh-card-title">{{ t("feed.digestTitle") }}</h2>
+      <div class="sh-digest-big">{{ feed.digestLoading ? "…" : formatNumber(unread, ui.locale) }}</div>
+      <p class="sh-card-note">
+        {{
+          feed.digestLoading
+            ? t("common.loading")
+            : unread > 0
+              ? t("feed.digestEta", { count: formatNumber(eta, ui.locale) })
+              : t("feed.digestAllRead")
+        }}
       </p>
-      <button v-if="unread > 0" class="go" type="button" @click="catchUp">شروع مرور</button>
-      <p v-else class="digest-note">همه‌چیز خوانده شده است</p>
-    </div>
+      <button
+        type="button"
+        class="sh-btn sh-btn-primary sh-btn-block"
+        :disabled="unread === 0"
+        @click="catchUp"
+      >
+        {{ t("common.startReview") }}
+      </button>
+    </section>
 
-    <div class="card">
-      <h3>پرتحرک‌ترین کانال‌ها</h3>
-      <div v-if="feed.digestChannels.length">
-        <div v-for="channel in feed.digestChannels" :key="channel.id" class="act">
-          <span>{{ channel.title }}</span>
+    <section class="sh-card">
+      <h2 class="sh-card-title">{{ t("feed.mostActive") }}</h2>
+      <div v-if="feed.digestChannels.length" class="sh-activity">
+        <div v-for="channel in feed.digestChannels" :key="channel.id" class="sh-activity-row">
+          <span dir="auto">{{ channel.title }}</span>
           <i>
             <b
               :style="{
@@ -64,24 +84,29 @@ async function markPage() {
               }"
             ></b>
           </i>
-          <em>{{ formatNumber(channel.count) }}</em>
+          <em>{{ formatNumber(channel.count, ui.locale) }}</em>
         </div>
       </div>
-      <p v-else>هنوز فعالیتی نیست.</p>
-    </div>
+      <p v-else class="sh-card-note">{{ t("feed.noActivity") }}</p>
+    </section>
 
-    <div class="card">
-      <h3>میانبرها</h3>
-      <p>J / K حرکت بین پست‌ها · E خوانده‌شد · B نشان‌کردن · O باز کردن در تلگرام</p>
-    </div>
+    <section class="sh-card">
+      <h2 class="sh-card-title">{{ t("feed.shortcuts") }}</h2>
+      <p class="sh-card-note sh-shortcuts-text">{{ t("feed.shortcutsBody") }}</p>
+    </section>
 
-    <div class="card">
-      <h3>همه را علامت بزن</h3>
-      <div class="set">
-        <button type="button" :disabled="marking" @click="markPage">خوانده‌شد</button>
-      </div>
-      <p class="digest-note">این صفحه را خوانده می‌کند.</p>
-    </div>
+    <section class="sh-card">
+      <h2 class="sh-card-title">{{ t("feed.markAllCard") }}</h2>
+      <button
+        type="button"
+        class="sh-btn sh-btn-block"
+        :disabled="marking"
+        @click="markPage"
+      >
+        {{ marking ? t("common.saving") : t("feed.markAll") }}
+      </button>
+      <p class="sh-card-note">{{ t("feed.markAllHint") }}</p>
+    </section>
 
     <MediaRecoveryStatus />
   </aside>

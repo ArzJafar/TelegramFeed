@@ -25,6 +25,7 @@ const paths: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
   chevronDown: 'M6 9l6 6 6-6',
   chevronLeft: 'M15 18l-6-6 6-6',
+  chevronRight: 'M9 6l6 6-6 6',
   trash: 'M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13',
   check: 'M4 12l5 5L20 6',
   x: 'M6 6l12 12M18 6L6 18',
@@ -38,6 +39,7 @@ const paths: Record<string, string> = {
   file: 'M7 3h7l5 5v13H7V3zm0 0v13h7l5-5v-8H7z',
   telegram: 'M12 2l3.5 9L24 12l-14 6 4-10L12 2zm0 0L5 18l7-3 2 2-2 3-2-5-1-1z',
   filter: 'M4 6h16l-6 7v5l-4 2v-7L4 6z',
+  more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zm7 9l1 2.5L20.5 16l-2.5 1 1 2.5-2-1-2 1 1-2.5-2.5-1 1-2.5L19 14l1-2.5z',
 }
 

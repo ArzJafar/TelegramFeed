@@ -1,0 +1,256 @@
+/* Shared foundation base components: Reka UI wrappers + focus/controls. */
+
+.tf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.tf-field-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.tf-field-hint {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.tf-select-trigger {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.tf-select-trigger:hover {
+  border-color: var(--line-strong);
+}
+.tf-select-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tf-select-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tf-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tf-select-icon {
+  flex: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.tf-select-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tf-select-content {
+  z-index: 90;
+  min-width: var(--reka-select-trigger-width, 180px);
+  max-height: var(--reka-select-content-available-height, 320px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-ui);
+}
+.tf-select-viewport {
+  padding: 4px;
+  overflow-y: auto;
+  max-height: var(--reka-select-content-available-height, 300px);
+}
+.tf-select-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 5px 9px;
+  border-radius: calc(var(--radius-ui) + 2px);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.tf-select-item[data-highlighted] {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+.tf-select-item[data-state="checked"] {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.tf-select-item[data-disabled] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.tf-select-indicator {
+  color: var(--accent-ink);
+  font-size: 12px;
+}
+.tf-select-popper {
+  min-width: var(--reka-select-trigger-width);
+}
+
+.tf-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
+}
+.tf-dialog-content {
+  position: fixed;
+  z-index: 81;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 540px);
+  max-height: min(86dvh, 720px);
+  overflow-y: auto;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-ui);
+  outline: none;
+}
+.tf-dialog-content--sm {
+  width: min(92vw, 420px);
+}
+.tf-dialog-content--lg {
+  width: min(92vw, 700px);
+}
+.tf-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tf-dialog-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.tf-dialog-desc {
+  margin-top: 5px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+.tf-dialog-body {
+  margin-top: 16px;
+}
+.tf-dialog-foot {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.tf-icon-btn {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-ui);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+.tf-icon-btn:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.tf-btn {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ui);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease),
+    color 140ms var(--ease);
+}
+.tf-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.tf-btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper);
+  font-weight: 600;
+}
+.tf-btn--primary:hover {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--paper);
+}
+.tf-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.tf-btn--ghost:hover {
+  border-color: transparent;
+  background: var(--paper-2);
+}
+.tf-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tf-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

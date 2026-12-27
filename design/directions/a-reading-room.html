@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>اتاق مطالعه — جهت الف | تلگرام‌فید</title>
+  <script>
+    (function () {
+      try {
+        var q = new URLSearchParams(location.search).get("theme");
+        var saved = localStorage.getItem("tf-dir-a-theme");
+        var t = q || saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = t === "dark" ? "dark" : "";
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="a-reading-room.css">
+</head>
+<body>
+  <a class="skip" href="#timeline-list">پرش به فهرست پیام‌ها</a>
+
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="کانال‌ها، دسته‌ها و نماها">
+      <div class="side-head">
+        <div class="brand-row">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">ت</span>
+            <div>
+              <div class="brand-word">تلگرام‌فید</div>
+              <div class="brand-sub">اتاق مطالعه</div>
+            </div>
+          </div>
+          <button class="icon-btn side-close" id="close-drawer" type="button" aria-label="بستن فهرست">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <button class="search-btn" id="open-search" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+          <span>جستجو در پیام‌ها…</span>
+          <kbd dir="ltr">Ctrl K</kbd>
+        </button>
+      </div>
+
+      <nav class="side-scroll" aria-label="ناوبری خوراک">
+        <div class="side-heading">نماها</div>
+        <div class="nav-list" id="view-list"></div>
+        <div class="side-heading">کانال‌ها</div>
+        <div class="nav-list" id="channel-list"></div>
+        <div class="side-heading">دسته‌ها</div>
+        <div class="nav-list" id="category-list"></div>
+
+        <section class="today" aria-labelledby="today-title">
+          <h2 id="today-title">امروز</h2>
+          <p id="today-summary"></p>
+          <div class="today-actions">
+            <button class="text-btn strong" id="start-review" type="button">شروع مرور</button>
+            <button class="text-btn" id="mark-all" type="button">همه را خوانده‌شده</button>
+          </div>
+        </section>
+      </nav>
+
+      <div class="side-foot">
+        <div class="foot-links">
+          <button type="button" class="text-btn tiny" data-info="channels">کانال‌ها</button>
+          <button type="button" class="text-btn tiny" data-info="categories">دسته‌ها</button>
+          <button type="button" class="text-btn tiny" data-info="sync">همگام‌سازی</button>
+          <button type="button" class="text-btn tiny" data-info="settings">تنظیمات</button>
+        </div>
+        <button class="theme-row" type="button" data-theme-toggle>
+          <svg class="ico-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+          <span class="theme-label">تم تاریک</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="scrim" id="scrim" aria-hidden="true"></div>
+
+    <section class="timeline" aria-label="فهرست پیام‌ها">
+      <header class="tl-head">
+        <div class="tl-top">
+          <button class="brand-btn" id="open-drawer" type="button" aria-label="باز کردن کانال‌ها و نماها">
+            <span class="brand-word">تلگرام‌فید</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="tl-title-wrap">
+            <h1 id="view-title">خوراک</h1>
+            <span class="tl-count" id="view-count"></span>
+          </div>
+          <div class="tl-actions">
+            <button class="icon-btn" id="open-search-narrow" type="button" aria-label="جستجو در پیام‌ها">
+              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+            </button>
+            <button class="icon-btn" type="button" data-theme-toggle aria-label="تغییر تم روشن و تاریک">
+              <svg class="ico-sun" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
+              <svg class="ico-moon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="chips" role="group" aria-label="فیلتر خوراک">
+          <button type="button" data-view="all">همه</button>
+          <button type="button" data-view="unread">تازه‌ها</button>
+          <button type="button" data-view="bookmarks">نشان‌شده‌ها</button>
+        </div>
+      </header>
+
+      <div class="tl-scroll" id="timeline-scroll">
+        <div class="tl-list" id="timeline-list"></div>
+        <p class="tl-end" id="tl-end"></p>
+      </div>
+    </section>
+
+    <article class="reader" id="reader" aria-label="خوانندهٔ پیام">
+      <header class="reader-bar">
+        <button class="icon-btn only-phone" id="reader-back" type="button" aria-label="بازگشت به فهرست پیام‌ها">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="reader-source" id="reader-source"></div>
+        <div class="reader-actions">
+          <button class="pill-btn" id="reader-bookmark" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M6.5 4.5h11v16l-5.5-3.8-5.5 3.8z"/></svg>
+            <span class="label">نشان</span>
+          </button>
+          <button class="pill-btn" id="reader-read" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+            <span class="label">خواندم</span>
+          </button>
+          <a class="pill-btn" id="reader-open-tg" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M11 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14"/></svg>
+            <span class="label">تلگرام</span>
+          </a>
+        </div>
+      </header>
+      <div class="reader-scroll" id="reader-scroll">
+        <div class="article" id="article"></div>
+      </div>
+    </article>
+  </div>
+
+  <nav class="tabbar" aria-label="ناوبری موبایل">
+    <button type="button" data-tab="feed">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg>
+      <span>خوراک</span>
+    </button>
+    <button type="button" data-tab="bookmarks">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M6.5 4.5h11v16l-5.5-3.8-5.5 3.8z"/></svg>
+      <span>نشان‌ها</span>
+    </button>
+    <button type="button" data-tab="channels">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 7.5h7l2 2h7v9.5H4z"/></svg>
+      <span>کانال‌ها</span>
+    </button>
+    <button type="button" data-tab="more">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/></svg>
+      <span>بیشتر</span>
+    </button>
+  </nav>
+
+  <dialog class="pal-dialog" id="search-dialog" aria-labelledby="search-title">
+    <div class="palette">
+      <h2 id="search-title" class="sr-only">جستجو در پیام‌ها</h2>
+      <div class="pal-input-row">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <input id="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="جستجو در عنوان‌ها، کانال‌ها و متن پیام‌ها…" aria-label="عبارت جستجو" aria-controls="search-results">
+        <kbd>Esc</kbd>
+      </div>
+      <div class="pal-label" id="search-label">تازه‌ترین پیام‌ها</div>
+      <ul class="pal-results" id="search-results" role="listbox" aria-label="نتایج جستجو"></ul>
+      <div class="pal-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> جابه‌جایی</span>
+        <span><kbd>Enter</kbd> باز کردن</span>
+        <span><kbd>Esc</kbd> بستن</span>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="info-dialog" id="info-dialog" aria-labelledby="info-title">
+    <div class="info-panel">
+      <div class="info-head">
+        <h2 id="info-title">بخش‌های دیگر تلگرام‌فید</h2>
+        <button class="icon-btn" id="info-close" type="button" aria-label="بستن">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <p id="info-text">این ماکتِ جهت الف فقط صفحهٔ خوراک و خواننده را زنده نشان می‌دهد. کانال‌ها، دسته‌ها، همگام‌سازی، تنظیمات و راه‌اندازی تلگرام در فهرست کامل فاز یک آمده‌اند و در پیاده‌سازی نهایی با همین زبان طراحی بازطراحی می‌شوند.</p>
+      <ul class="info-list">
+        <li><b>کانال‌ها</b><span>افزودن، ویرایش دسته، همگام‌سازی دستی، فعال و غیرفعال کردن و حذف کانال.</span></li>
+        <li><b>دسته‌ها</b><span>ساخت، ویرایش و حذف دسته‌ها برای گروه‌بندی کانال‌ها.</span></li>
+        <li><b>همگام‌سازی</b><span>وضعیت همگام‌سازی کانال‌ها، کارهای اخیر و همگام‌سازی کامل.</span></li>
+        <li><b>تنظیمات و تلگرام</b><span>پیکربندی برنامه و اتصال اختیاری تلگرام برای کانال‌های خصوصی.</span></li>
+      </ul>
+      <div class="info-note">داده‌های این صفحه از ۱۷ پست واقعیِ همگام‌شده در ۵ دی ۱۴۰۵ انتخاب شده‌اند؛ متن پیام‌ها تغییر نکرده است.</div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="assets/posts.js"></script>
+  <script src="a-reading-room.js"></script>
+</body>
+</html>

@@ -1,41 +1,47 @@
 import { onUnmounted } from "vue"
 
 interface Options<T> {
-  items: T[]
+  items: () => T[]
   keyOf: (item: T) => string
   onRead: (item: T) => void
   onBookmark: (item: T) => void
   onOpen: (item: T) => void
+  onFocus?: (item: T) => void
 }
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
 export function useFeedShortcuts<T>(options: Options<T>) {
-  let index = -1
-
   function cards(): HTMLElement[] {
     return Array.from(document.querySelectorAll<HTMLElement>("[data-feed-card]"))
   }
 
   function currentKey(): string | null {
-    return cards()[index]?.dataset.feedKey ?? null
+    return document.querySelector<HTMLElement>("[data-feed-card][data-focus='true']")?.dataset.feedKey ?? null
   }
 
-  function apply(next: number) {
-    const list = cards()
-    if (!list.length) {
-      index = -1
-      return
-    }
+  function activeItem(): T | null {
     const key = currentKey()
-    if (key && !options.items.some((item) => options.keyOf(item) === key)) index = -1
-    index = Math.max(0, Math.min(list.length - 1, next))
+    if (!key) return null
+    return options.items().find((item) => options.keyOf(item) === key) ?? null
+  }
+
+  function move(delta: number) {
+    const list = cards()
+    if (!list.length) return
+    const current = currentKey()
+    let index = current ? list.findIndex((card) => card.dataset.feedKey === current) : -1
+    if (index < 0) index = delta > 0 ? -1 : 0
+    const next = Math.max(0, Math.min(list.length - 1, index + delta))
     list.forEach((card, i) => {
-      if (i === index) card.setAttribute("data-focus", "true")
+      if (i === next) card.setAttribute("data-focus", "true")
       else card.removeAttribute("data-focus")
     })
-    list[index]?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" })
-    list[index]?.focus({ preventScroll: true })
+    list[next]?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" })
+    list[next]?.focus({ preventScroll: true })
+    const key = list[next]?.dataset.feedKey
+    const item = options.items().find((candidate) => options.keyOf(candidate) === key)
+    if (item) options.onFocus?.(item)
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -47,16 +53,28 @@ export function useFeedShortcuts<T>(options: Options<T>) {
     const key = event.key.toLowerCase()
     if (key === "/") {
       event.preventDefault()
-      document.querySelector<HTMLElement>(".search")?.click()
+      const searches = Array.from(document.querySelectorAll<HTMLElement>(".search"))
+      const target =
+        searches.find((el) => {
+          const rect = el.getBoundingClientRect()
+          const style = window.getComputedStyle(el)
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.visibility !== "hidden" &&
+            style.display !== "none"
+          )
+        }) ?? searches[0]
+      target?.click()
       return
     }
     if (key === "j" || key === "k") {
       event.preventDefault()
-      apply(index < 0 ? 0 : index + (key === "j" ? 1 : -1))
+      move(key === "j" ? 1 : -1)
       return
     }
 
-    const active = options.items[index]
+    const active = activeItem()
     if (!active) return
     if (key === "e") {
       event.preventDefault()
@@ -75,7 +93,6 @@ export function useFeedShortcuts<T>(options: Options<T>) {
 
   return {
     reset() {
-      index = -1
       cards().forEach((card) => card.removeAttribute("data-focus"))
     },
   }

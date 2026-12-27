@@ -7,13 +7,9 @@ export default {
       colors: {
         bg: {
           DEFAULT: "var(--bg)",
-          light: "#F5F7FB",
-          dark: "#0E1325",
         },
         surface: {
           DEFAULT: "var(--surface)",
-          light: "#FFFFFF",
-          dark: "#161C33",
           50: "var(--surface-50)",
           100: "var(--surface-100)",
           200: "var(--surface-200)",
@@ -28,47 +24,35 @@ export default {
         },
         surface2: {
           DEFAULT: "var(--surface2)",
-          light: "#F5F7FB",
-          dark: "#1C2340",
         },
         ink: {
           DEFAULT: "var(--ink)",
-          light: "#141A2C",
-          dark: "#E8EBF8",
         },
         muted: {
           DEFAULT: "var(--muted)",
-          light: "#677089",
-          dark: "#8B94B3",
         },
         line: {
           DEFAULT: "var(--line)",
-          light: "#E0E5EF",
-          dark: "#262E4E",
         },
         accent: {
           DEFAULT: "var(--accent)",
-          light: "#6658D9",
-          dark: "#7B90FF",
+          light: "var(--accent)",
+          dark: "var(--accent-ink)",
         },
         accentSoft: {
           DEFAULT: "var(--accent-soft)",
-          light: "#5547C7",
-          dark: "#252E5E",
         },
         mark: {
           DEFAULT: "var(--mark)",
-          light: "#FBBF24",
-          dark: "#FFBE3D",
         },
         ok: {
           DEFAULT: "var(--ok)",
-          light: "#059669",
-          dark: "#3FD3A9",
         },
       },
       fontFamily: {
-        sans: ["Vazirmatn", "Inter", "system-ui", "sans-serif"],
+        sans: ["Estedad", "Vazirmatn", "system-ui", "sans-serif"],
+        display: ["Lalezar", "Estedad", "sans-serif"],
+        read: ["var(--reader-font-active)", "serif"],
         mono: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       fontSize: {
