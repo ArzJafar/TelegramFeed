@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 import httpx
 import pytest
@@ -23,16 +24,20 @@ from app.tgfeed.client import fetch_channel_feed, normalize_username
 from app.tgfeed.media_downloader import (
     DownloadedPhoto,
     MediaDownloadError,
+    detect_video_type,
     download_web_photo,
+    download_web_video,
     validate_media_url,
 )
 from app.tgfeed.parser import (
+    ParsedVideo,
     TgfeedError,
     extract_gallery,
     parse_feed,
     sanitize_html,
 )
 from app.tgfeed.sync import WebSyncService
+from app.tgfeed.web_preview import fetch_channel_preview_videos
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -261,6 +266,61 @@ async def test_client_unreachable_tgfeed_is_error():
             await fetch_channel_feed("linuxor", client=client, base_url="http://tgfeed:8080")
 
 
+async def test_fetch_preview_retries_without_proxy(monkeypatch):
+    """プリプロキسی تلاش شکست بخورد، تلاش دوم مستقیماً (بدون پراکسی) باید نجح کند."""
+    html = Path("/tmp/tme_linuxor_real.html").read_bytes()
+    tried: list[bool] = []
+
+    class _FakeResponse:
+        def __init__(self, status: int, headers: dict, content: bytes):
+            self.status_code = status
+            self.headers = headers
+            self._content = content
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def aiter_bytes(self, chunk_size: int = 65536):
+            async def _gen():
+                yield self._content
+
+            return _gen()
+
+    class _FakeClient:
+        def __init__(self, *, trust_env: bool, **kwargs):
+            self.trust_env = trust_env
+            tried.append(trust_env)
+
+        def stream(self, method: str, url: str, headers: Optional[dict] = None):
+            if self.trust_env:
+                # simulated: proxy blocks public t.me
+                raise httpx.ConnectError("blocked by proxy", request=httpx.Request("GET", url))
+            return _FakeResponse(200, {"content-type": "text/html"}, html)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+
+    videos = await fetch_channel_preview_videos("linuxor")
+
+    # اول پراکسی (True) rồi مستقیماً (False) تلاش شده باشد
+    assert tried == [True, False]
+    # ویدیو پیام ۷۰۱۹ استخراج شده باشد
+    assert 7019 in videos
+    assert videos[7019][0].video_url is not None
+    assert videos[7019][0].video_url.startswith(CDN)
+
+
 # ---------------------------------------------------------------------------
 # Media downloader security
 # ---------------------------------------------------------------------------
@@ -289,6 +349,22 @@ def test_detect_image_type_rejects_html_and_svg():
     assert media_downloader.detect_image_type(b"<html>no</html>") is None
     assert media_downloader.detect_image_type(b"<svg xmlns='http://www.w3.org/2000/svg'>") is None
     assert media_downloader.detect_image_type(PNG) == ("image/png", "png")
+
+
+MP4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"\x00" * 64
+WEBM = b"\x1a\x45\xdf\xa3" + b"webm" + b"\x00" * 60
+MKV = b"\x1a\x45\xdf\xa3" + b"matroska" + b"\x00" * 60
+MOV = b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 60
+
+
+def test_detect_video_type():
+    assert detect_video_type(MP4) == ("video/mp4", "mp4")
+    assert detect_video_type(WEBM) == ("video/webm", "webm")
+    assert detect_video_type(MKV) == ("video/x-matroska", "mkv")
+    assert detect_video_type(MOV) == ("video/quicktime", "mov")
+    assert detect_video_type(b"<html>not a video</html>") is None
+    assert detect_video_type(PNG) is None
+    assert detect_video_type(b"") is None
 
 
 async def test_download_rejects_redirect_to_disallowed_host(tmp_path):
@@ -372,6 +448,44 @@ async def test_download_rejects_non_image(tmp_path):
     assert not any(p.is_file() for p in tmp_path.rglob("*"))
 
 
+async def test_download_web_video_success(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=MP4, headers={"content-type": "video/mp4"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await download_web_video(
+            f"{CDN}/clip.mp4",
+            media_root=tmp_path,
+            channel_id=9,
+            message_id=7019,
+            position=0,
+            max_size_bytes=1024,
+            client=client,
+        )
+    assert result.mime_type == "video/mp4"
+    assert result.storage_path == "9/web-7019-0.mp4"
+    assert (tmp_path / result.storage_path).read_bytes() == MP4
+    assert result.size_bytes == len(MP4)
+
+
+async def test_download_web_video_rejects_non_video(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"<html>not a video</html>")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(MediaDownloadError, match="not a supported video"):
+            await download_web_video(
+                f"{CDN}/fake.mp4",
+                media_root=tmp_path,
+                channel_id=1,
+                message_id=1,
+                position=0,
+                max_size_bytes=1024,
+                client=client,
+            )
+    assert not any(p.is_file() for p in tmp_path.rglob("*"))
+
+
 # ---------------------------------------------------------------------------
 # Web sync service
 # ---------------------------------------------------------------------------
@@ -407,7 +521,7 @@ def _parsed(*items):
     return ParsedChannel(title="Test Channel", avatar_url=f"{CDN}/avatar.jpg", items=list(items))
 
 
-def _post(msg_id: int, content: str, photos: list[str] | None = None):
+def _post(msg_id: int, content: str, photos: list[str] | None = None, videos: list[ParsedVideo] | None = None):
     from app.tgfeed.parser import ParsedPost
 
     return ParsedPost(
@@ -417,6 +531,7 @@ def _post(msg_id: int, content: str, photos: list[str] | None = None):
         content=content,
         content_norm=content,
         photo_urls=photos or [],
+        videos=videos or [],
     )
 
 
@@ -650,6 +765,71 @@ async def test_web_sync_skips_download_when_media_disabled(seeded, monkeypatch):
         channel = await session.get(Channel, channel_id)
         await WebSyncService(session).sync_channel(channel)
     assert downloads == []
+
+
+async def test_web_sync_records_video_post(seeded, monkeypatch):
+    Session, channel_id, tmp_path = seeded
+    video_url = f"{CDN}/clip.mp4"
+    parsed = _parsed(
+        _post(
+            7019,
+            "text with video",
+            videos=[
+                ParsedVideo(
+                    video_url=video_url,
+                    thumbnail_url=f"{CDN}/thumb.jpg",
+                    duration_sec=12,
+                    width=2304,
+                    height=1728,
+                )
+            ],
+        )
+    )
+
+    async def fake_fetch(username):
+        return parsed
+
+    downloads: list = []
+
+    async def fake_download_video(url, *, media_root, channel_id, message_id, position, **_kwargs):
+        downloads.append((url, message_id, position))
+        rel = f"{channel_id}/web-{message_id}-{position}.mp4"
+        dest = Path(media_root) / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(MP4)
+        return DownloadedPhoto(
+            storage_path=rel,
+            mime_type="video/mp4",
+            size_bytes=len(MP4),
+            sha256="abc",
+        )
+
+    monkeypatch.setattr("app.tgfeed.sync.fetch_channel_feed", fake_fetch)
+    monkeypatch.setattr("app.tgfeed.sync.download_web_video", fake_download_video)
+
+    async with Session() as session:
+        channel = await session.get(Channel, channel_id)
+        stats = await WebSyncService(session).sync_channel(channel)
+
+    assert stats["status"] == "ok"
+    assert stats["inserted"] == 1
+    assert stats["fetched"] == 1
+    assert [d[1:] for d in downloads] == [(7019, 0)]
+
+    async with Session() as session:
+        post = await session.get(Post, {"channel_id": channel_id, "message_id": 7019})
+        assert post is not None
+        assert post.media_type == "video"
+        assert post.media_file_id is not None
+        media = await session.get(Media, post.media_file_id)
+        assert media is not None
+        assert media.mime_type == "video/mp4"
+        assert media.storage_path.endswith("web-7019-0.mp4")
+        assert media.duration_sec == 12
+        assert media.width == 2304
+        assert media.height == 1728
+        assert media.source_url == video_url
+        assert (tmp_path / "media" / media.storage_path).exists()
 
 
 async def test_web_sync_keeps_dropped_posts(seeded, monkeypatch):

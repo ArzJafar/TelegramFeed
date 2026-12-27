@@ -1,4 +1,4 @@
-"""RSS parsing, photo extraction, and server-side HTML sanitization for tgfeed."""
+"""RSS parsing, media extraction, and server-side HTML sanitization for tgfeed."""
 
 from __future__ import annotations
 
@@ -68,6 +68,17 @@ class TgfeedError(Exception):
 
 
 @dataclass
+class ParsedVideo:
+    """Video metadata extracted from Telegram's public web preview."""
+
+    video_url: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    duration_sec: Optional[int] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+
+
+@dataclass
 class ParsedPost:
     message_id: int
     tg_link: str
@@ -75,6 +86,7 @@ class ParsedPost:
     content: str
     content_norm: str
     photo_urls: list[str] = field(default_factory=list)
+    videos: list[ParsedVideo] = field(default_factory=list)
 
 
 @dataclass

@@ -52,9 +52,12 @@ async def get_media(
     if not media:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found")
 
+    if not media.storage_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file missing")
+
     media_root = Path(settings.media_root)
     path = _resolve_safe_path(media_root, media.storage_path)
-    if not path.exists():
+    if not path.exists() or not path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file missing")
 
     # Enforce size limit for retrieval

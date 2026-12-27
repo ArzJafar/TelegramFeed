@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -28,12 +29,19 @@ from app.models.sync_state import SynchronizationState
 from app.services.channel_service import ChannelService
 from app.tgfeed import client as tgfeed_client
 from app.tgfeed import media_downloader
-from app.tgfeed.parser import ParsedChannel, ParsedPost
+from app.tgfeed.parser import ParsedChannel, ParsedPost, ParsedVideo
 
 logger = logging.getLogger("telegramfeed.tgfeed.sync")
 
 WEB_SOURCE = "web"
 MAX_WEB_CONCURRENCY = 3
+
+
+@dataclass
+class _WebMedia:
+    kind: str  # "photo" or "video"
+    url: str
+    video: Optional[ParsedVideo] = None
 
 
 async def fetch_channel_feed(username: str) -> ParsedChannel:
@@ -44,6 +52,11 @@ async def fetch_channel_feed(username: str) -> ParsedChannel:
 async def download_web_photo(*args, **kwargs):
     """Indirection so tests can monkeypatch either this module or the downloader."""
     return await media_downloader.download_web_photo(*args, **kwargs)
+
+
+async def download_web_video(*args, **kwargs):
+    """Indirection so tests can monkeypatch either this module or the downloader."""
+    return await media_downloader.download_web_video(*args, **kwargs)
 
 
 class WebSyncService:
@@ -178,13 +191,16 @@ class WebSyncService:
         updated = 0
 
         if existing is None:
+            has_photo = any(item.photo_urls)
+            has_video = any(video.video_url for video in item.videos)
+            initial_media_type = "photo" if has_photo else ("video" if has_video else None)
             post = Post(
                 channel_id=channel_id,
                 message_id=item.message_id,
                 sent_at=item.sent_at,
                 content=item.content,
                 content_norm=item.content_norm,
-                media_type="photo" if item.photo_urls else None,
+                media_type=initial_media_type,
                 views=0,
                 forwards=0,
                 replies=0,
@@ -223,6 +239,7 @@ class WebSyncService:
         return inserted, updated
 
     async def _sync_photos(self, post: Post, item: ParsedPost) -> None:
+        """Sync ordered photo/video media for a web post (name kept for callers)."""
         channel_id = post.channel_id
         message_id = post.message_id
         result = await self.session.execute(
@@ -235,9 +252,15 @@ class WebSyncService:
         media_ids: list[int] = []
         settings = get_settings()
         media_root = Path(settings.media_root)
-        photo_urls = list(item.photo_urls)
+        media_items: list[_WebMedia] = [
+            _WebMedia(kind="photo", url=url) for url in item.photo_urls if url
+        ]
+        for video in item.videos:
+            if video.video_url:
+                media_items.append(_WebMedia(kind="video", url=video.video_url, video=video))
 
-        for position, url in enumerate(photo_urls):
+        for position, spec in enumerate(media_items):
+            url = spec.url
             file_id = f"web:{channel_id}:{message_id}:{position}"
             result_media = await self.session.execute(select(Media).where(Media.file_id == file_id))
             media = result_media.scalar_one_or_none()
@@ -249,11 +272,35 @@ class WebSyncService:
                     storage_path="",
                     channel_id=channel_id,
                     source_url=url,
+                    width=spec.video.width if spec.video else None,
+                    height=spec.video.height if spec.video else None,
+                    duration_sec=spec.video.duration_sec if spec.video else None,
                 )
                 self.session.add(media)
                 await self.session.flush()
             else:
-                if (media.source_url != url and not media.storage_path) or media.source_url is None:
+                if spec.video is not None:
+                    if spec.video.width is not None:
+                        media.width = spec.video.width
+                    if spec.video.height is not None:
+                        media.height = spec.video.height
+                    if spec.video.duration_sec is not None:
+                        media.duration_sec = spec.video.duration_sec
+                # If the post media changed kind at the same position, force a
+                # fresh download rather than serving the previously cached file.
+                wrong_kind = bool(media.storage_path and media.mime_type) and (
+                    (spec.kind == "video" and not media.mime_type.startswith("video/"))
+                    or (spec.kind == "photo" and not media.mime_type.startswith("image/"))
+                )
+                if wrong_kind:
+                    media.storage_path = ""
+                    media.mime_type = None
+                    media.size_bytes = 0
+                    media.sha256 = None
+                    media.source_url = url
+                elif (media.source_url != url and not media.storage_path) or (
+                    media.source_url is None
+                ):
                     media.source_url = url
 
             link = existing_links.get(position)
@@ -278,25 +325,37 @@ class WebSyncService:
             if not needs_download:
                 continue
             if media.storage_path and disk_path is not None and not disk_path.exists():
-                # File vanished from the media volume: retry the download.
+                # File vanished from the media volume: retry the download with
+                # the fresh CDN URL from this sync (old tokens may have expired).
                 media.storage_path = ""
                 media.size_bytes = 0
                 media.sha256 = None
+                media.source_url = url
 
             source_url = media.source_url or url
             try:
-                downloaded = await download_web_photo(
-                    source_url,
-                    media_root=settings.media_root,
-                    channel_id=channel_id,
-                    message_id=message_id,
-                    position=position,
-                )
+                if spec.kind == "video":
+                    downloaded = await download_web_video(
+                        source_url,
+                        media_root=settings.media_root,
+                        channel_id=channel_id,
+                        message_id=message_id,
+                        position=position,
+                    )
+                else:
+                    downloaded = await download_web_photo(
+                        source_url,
+                        media_root=settings.media_root,
+                        channel_id=channel_id,
+                        message_id=message_id,
+                        position=position,
+                    )
             except Exception as exc:
                 # Keep the Media row with an empty storage_path so the next
                 # sync retries the download.
                 logger.warning(
-                    "Web photo download failed for channel=%s message=%s position=%s: %s",
+                    "Web %s download failed for channel=%s message=%s position=%s: %s",
+                    spec.kind,
                     channel_id,
                     message_id,
                     position,
@@ -310,12 +369,12 @@ class WebSyncService:
             media.sha256 = downloaded.sha256
             media.source_url = source_url
 
-        # Drop links for photos that are no longer part of this post.
+        # Drop links for media that are no longer part of this post.
         for position, link in existing_links.items():
-            if position >= len(photo_urls):
+            if position >= len(media_items):
                 await self.session.delete(link)
 
-        post.media_type = "photo" if media_ids else None
+        post.media_type = media_items[0].kind if media_ids else None
         post.media_file_id = media_ids[0] if media_ids else None
 
     async def _upsert_sync_state(

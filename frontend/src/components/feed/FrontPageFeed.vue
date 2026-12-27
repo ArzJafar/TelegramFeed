@@ -10,7 +10,7 @@ import FeedMedia from "@/components/feed/FeedMedia.vue"
 import FeedMoreDialog from "@/components/feed/FeedMoreDialog.vue"
 import type { FeedCounts, FeedViewMode } from "@/components/feed/types"
 import { useUiStore } from "@/stores/ui"
-import { formatJalaliDate, formatNumber, formatTime } from "@/utils/format"
+import { formatDate, formatJalaliDate, formatNumber, formatTime } from "@/utils/format"
 import { isImageMedia, postMediaList, safeAvatarUrl } from "@/utils/media"
 import { derivePostContent, type DerivedPostContent } from "@/utils/postContent"
 
@@ -108,17 +108,28 @@ const visibleStories = computed<Post[]>(() =>
   expanded.value ? rest.value : rest.value.slice(0, 6),
 )
 
-const todayJalali = computed(() =>
-  formatJalaliDate(new Date(), ui.locale, {
+const todayDate = computed(() => {
+  const d = new Date()
+  if (ui.locale === "fa") {
+    return formatJalaliDate(d, ui.locale, {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    })
+  }
+  // English uses the Gregorian calendar.
+  return formatDate(d, ui.locale, {
     weekday: "long",
     year: "numeric",
     month: "long",
     day: "numeric",
-  }),
-)
+  })
+})
 const todayGregorian = computed(() => {
+  if (ui.locale !== "fa") return ""
   try {
-    return new Intl.DateTimeFormat(ui.locale === "fa" ? "fa-IR-u-ca-gregory" : "en-US", {
+    return new Intl.DateTimeFormat("fa-IR-u-ca-gregory", {
       year: "numeric",
       month: "long",
       day: "numeric",
@@ -293,7 +304,7 @@ function channelCount(id: number): number {
       <header class="front-masthead">
         <div class="front-mast-row">
           <div class="front-mast-date">
-            <span>{{ todayJalali }}</span>
+            <span>{{ todayDate }}</span>
             <span class="dim">{{ todayGregorian }}</span>
           </div>
           <div class="front-mast-brand" :aria-label="t('common.appName')">

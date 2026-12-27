@@ -11,6 +11,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.tgfeed.parser import ParsedChannel, TgfeedError, parse_feed
+from app.tgfeed.web_preview import fetch_channel_preview_videos
 
 logger = logging.getLogger("telegramfeed.tgfeed")
 
@@ -78,12 +79,17 @@ async def fetch_channel_feed(
     client: Optional[httpx.AsyncClient] = None,
     base_url: Optional[str] = None,
     timeout: float = 180.0,
+    preview_client: Optional[httpx.AsyncClient] = None,
+    preview_timeout: float = 30.0,
 ) -> ParsedChannel:
     """Fetch and parse a public channel RSS feed from tgfeed.
 
     The tgfeed container is an internal service: environment proxy settings are
     deliberately ignored (trust_env=False) so host HTTP(S)_PROXY values do not
-    hijack the Compose-network request.
+    hijack the Compose-network request. In production (no injected ``client``)
+    the public t.me preview page is also read best-effort to enrich posts with
+    video metadata that tgfeed's RSS omits. Callers/tests injecting a tgfeed
+    ``client`` can opt into preview enrichment with ``preview_client``.
     """
     canonical = normalize_username(username)
     settings = get_settings()
@@ -112,8 +118,23 @@ async def fetch_channel_feed(
             detail = _error_detail(response)
             raise TgfeedError(f"tgfeed error (HTTP {response.status_code}): {detail}")  # noqa: TRY301
 
-        return parse_feed(response.content)
+        parsed = parse_feed(response.content)
     except TgfeedError:
         raise
     except Exception as exc:
         raise TgfeedError(f"Unexpected tgfeed error: {exc}") from exc
+
+    if owns_client or preview_client is not None:
+        try:
+            videos = await fetch_channel_preview_videos(
+                canonical,
+                client=preview_client,
+                timeout=preview_timeout,
+            )
+        except Exception as exc:
+            logger.warning("Public preview video enrichment failed for @%s: %s", canonical, exc)
+        else:
+            for item in parsed.items:
+                item.videos = list(videos.get(item.message_id, []))
+
+    return parsed

@@ -8,7 +8,7 @@ import FeedArticle from "@/components/feed/FeedArticle.vue"
 import FeedMoreDialog from "@/components/feed/FeedMoreDialog.vue"
 import type { FeedCounts, FeedViewMode } from "@/components/feed/types"
 import { useUiStore } from "@/stores/ui"
-import { formatJalaliDate, formatNumber, formatTime } from "@/utils/format"
+import { formatDate, formatNumber, formatTime } from "@/utils/format"
 import { isImageMedia, postMediaList, safeAvatarUrl } from "@/utils/media"
 import { derivePostContent, type DerivedPostContent } from "@/utils/postContent"
 
@@ -156,7 +156,8 @@ function dayLabel(iso: string): string {
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const startDate = new Date(date.getFullYear(), date.getMonth(), date.getDate())
   const diffDays = Math.round((startToday.getTime() - startDate.getTime()) / 86_400_000)
-  const formatted = formatJalaliDate(date, ui.locale, {
+  // Use the locale's calendar: Persian (Jalali) for fa, Gregorian for en.
+  const formatted = formatDate(date, ui.locale, {
     weekday: "long",
     day: "numeric",
     month: "long",
