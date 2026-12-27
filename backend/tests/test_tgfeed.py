@@ -521,7 +521,12 @@ def _parsed(*items):
     return ParsedChannel(title="Test Channel", avatar_url=f"{CDN}/avatar.jpg", items=list(items))
 
 
-def _post(msg_id: int, content: str, photos: list[str] | None = None, videos: list[ParsedVideo] | None = None):
+def _post(
+    msg_id: int,
+    content: str,
+    photos: list[str] | None = None,
+    videos: list[ParsedVideo] | None = None,
+):
     from app.tgfeed.parser import ParsedPost
 
     return ParsedPost(
