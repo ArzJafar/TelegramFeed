@@ -5,6 +5,8 @@ import { api, type User } from "@/api/client"
 export const useAuthStore = defineStore("auth", () => {
   const user = ref<User | null>(null)
   const initialized = ref(false)
+  const setupRequired = ref<boolean | null>(null)
+  const setupStatusLoaded = ref(false)
   const error = ref<string | null>(null)
 
   const isAuthenticated = computed(() => user.value !== null)
@@ -19,10 +21,22 @@ export const useAuthStore = defineStore("auth", () => {
     }
   }
 
+  async function loadSetupStatus() {
+    try {
+      const res = await api.authStatus()
+      setupRequired.value = res.setup_required
+    } catch {
+      // Keep the best known status; the setup endpoint remains guarded server-side.
+    } finally {
+      setupStatusLoaded.value = true
+    }
+  }
+
   async function login(username: string, password: string) {
     error.value = null
     const res = await api.login(username, password)
     user.value = res.user
+    setupRequired.value = false
     return res.user
   }
 
@@ -30,6 +44,8 @@ export const useAuthStore = defineStore("auth", () => {
     error.value = null
     const res = await api.setup(username, email, password)
     user.value = res.user
+    setupRequired.value = false
+    setupStatusLoaded.value = true
     return res.user
   }
 
@@ -46,5 +62,18 @@ export const useAuthStore = defineStore("auth", () => {
     return user.value
   }
 
-  return { user, initialized, error, isAuthenticated, loadMe, login, setup, logout, updateProfile }
+  return {
+    user,
+    initialized,
+    setupRequired,
+    setupStatusLoaded,
+    error,
+    isAuthenticated,
+    loadMe,
+    loadSetupStatus,
+    login,
+    setup,
+    logout,
+    updateProfile,
+  }
 })

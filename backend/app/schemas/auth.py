@@ -26,6 +26,10 @@ class SetupResponse(BaseModel):
     user: "UserOut"
 
 
+class SetupStatus(BaseModel):
+    setup_required: bool
+
+
 class UserOut(BaseSchema):
     id: int
     username: str

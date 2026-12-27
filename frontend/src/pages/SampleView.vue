@@ -36,6 +36,15 @@ const showProvenanceNotes = ref(false)
 const lightboxOpen = ref(false)
 const lightboxIndex = ref(0)
 
+const lightboxLabels = computed(() => ({
+  title: t("mediaLightbox.title"),
+  previous: t("mediaLightbox.previous"),
+  next: t("mediaLightbox.next"),
+  close: t("mediaLightbox.close"),
+  unable: t("mediaLightbox.unable"),
+  loading: t("mediaLightbox.loading"),
+}))
+
 const postKey = (p: Post) => `${p.channel_id}:${p.message_id}`
 
 const channelMap = computed(() => new Map(channels.value.map((c) => [c.id, c])))
@@ -739,6 +748,8 @@ onMounted(loadAll)
       v-model:open="lightboxOpen"
       :items="selectedImages"
       :index="lightboxIndex"
+      :labels="lightboxLabels"
+      :locale="ui.locale"
     />
   </div>
 </template>

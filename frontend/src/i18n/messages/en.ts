@@ -87,6 +87,14 @@ export default {
     closeDrawer: "Close menu",
     scrollToTop: "Back to top",
   },
+  mediaLightbox: {
+    title: "Media preview",
+    previous: "Previous image",
+    next: "Next image",
+    close: "Close preview",
+    unable: "Unable to load media",
+    loading: "Loading…",
+  },
   style: {
     a: "Reading Room",
     b: "Front Page",
@@ -366,6 +374,10 @@ export default {
     createAccount: "Create account",
     creating: "Creating…",
     setupFailed: "Account setup failed.",
+    setupAlreadyTitle: "Setup already completed",
+    setupAlreadySubtitle:
+      "An administrator account already exists. Sign in to continue or reset the password.",
+    goToLogin: "Go to sign in",
     skipToForm: "Skip to form",
   },
   telegramSetup: {

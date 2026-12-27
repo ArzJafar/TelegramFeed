@@ -210,8 +210,9 @@ git submodule update --init --recursive
 
 After `./setup.sh` completes:
 
-1. Open `http://localhost:8000` (port is `API_PORT` in `.env`, default `8000`).
-2. Create the administrator account (or run `./telegramfeed admin create`).
+1. Open `http://localhost:8000` (port is `API_PORT` in `.env`, default `8000`). On a fresh
+   installation it opens the setup wizard at `/setup`.
+2. Create the administrator account in the browser (or run `./telegramfeed admin create`).
 3. Log in, open **Channels**, and add a public channel such as `@linuxor` or
    `https://t.me/linuxor`. No Telegram credentials are needed. Wait for the worker sync to finish;
    the feed then shows posts and locally stored photos/albums.
@@ -332,6 +333,7 @@ The FastAPI backend serves the API under the base path **`/api/v1/`** (configura
 |----------------|------|------|---------|
 | Health | `/api/v1/health` | none | Liveness probe |
 | Health | `/api/v1/health/ready` | none | Readiness probe (database reachable) |
+| Auth status | `/api/v1/auth/status` | none | Whether first-time admin setup is still required |
 | Auth setup | `/api/v1/auth/setup` | none (guarded) | First-time admin creation (403 after a user exists) |
 | Auth login | `/api/v1/auth/login` | none | Create session cookie |
 | Auth logout | `/api/v1/auth/logout` | session | Destroy session |
@@ -350,7 +352,7 @@ The FastAPI backend serves the API under the base path **`/api/v1/`** (configura
 ### Authentication
 
 Sessions are server-side, HttpOnly cookies (`SameSite=Lax`; `Secure` in production). The setup
-endpoint (`/auth/setup`) is allowed only when no users exist; afterwards it returns `403 Forbidden`.
+endpoint (`/api/v1/auth/setup`) is allowed only when no users exist; afterwards it returns `403 Forbidden`.
 
 ### OpenAPI / Swagger
 

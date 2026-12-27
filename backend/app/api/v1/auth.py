@@ -13,6 +13,7 @@ from app.schemas.auth import (
     LoginResponse,
     SetupRequest,
     SetupResponse,
+    SetupStatus,
     UserOut,
     UserUpdate,
 )
@@ -33,6 +34,13 @@ def _set_session_cookie(response: Response, token: str) -> None:
         max_age=s.session_ttl_seconds,
         path="/",
     )
+
+
+@router.get("/status", response_model=SetupStatus, tags=["auth"])
+async def auth_status(session: AsyncSession = Depends(get_db)):
+    """Public first-run status: whether an administrator account still needs to be created."""
+    auth_service = AuthService(session)
+    return SetupStatus(setup_required=not await auth_service.user_exists())
 
 
 @router.post(

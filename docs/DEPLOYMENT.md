@@ -180,7 +180,7 @@ SESSION_COOKIE_SAMESITE=Lax  # Lax | None
 3. `cp .env.example .env` and fill `SECRET_KEY` and `POSTGRES_PASSWORD` (`API_ID`/`API_HASH` may stay empty for public channels).
 4. `docker compose up -d --build` (or `./setup.sh`).
 5. Open `http://localhost:8000` (or `PUBLIC_BASE_URL`).
-6. First visit: `/auth/setup` creates the administrator account.
+6. First visit: `/setup` creates the administrator account (or run `./telegramfeed admin create`).
 7. Log in, then add a public channel (username or `t.me/...` URL). Public channels sync through tgfeed without Telegram credentials.
 8. **Optional private channels only:** obtain Telegram API credentials at https://my.telegram.org/apps, configure them, connect via `/telegram-setup` or `./telegramfeed telegram connect`, and add private/invite links (they remain `source = "mtproto"`).
 

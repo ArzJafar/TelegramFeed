@@ -90,12 +90,22 @@ function sizeLabel(m: Media): string {
   return `${formatNumber(kb, ui.locale)} KB`
 }
 
+const lightboxLabels = computed(() => ({
+  title: t("mediaLightbox.title"),
+  previous: t("mediaLightbox.previous"),
+  next: t("mediaLightbox.next"),
+  close: t("mediaLightbox.close"),
+  unable: t("mediaLightbox.unable"),
+  loading: t("mediaLightbox.loading"),
+}))
+
 function durationLabel(m: Media): string {
   const s = m.duration_sec
   if (s == null) return ""
   const mins = Math.floor(s / 60)
   const sec = s % 60
-  return `${formatNumber(mins, ui.locale)}:${String(sec).padStart(2, "0")}`
+  const secText = formatNumber(sec, ui.locale).padStart(2, ui.locale === "fa" ? "۰" : "0")
+  return `${formatNumber(mins, ui.locale)}:${secText}`
 }
 </script>
 
@@ -188,6 +198,8 @@ function durationLabel(m: Media): string {
       v-model:open="lightboxOpen"
       :items="lightboxItems"
       :index="lightboxIndex"
+      :labels="lightboxLabels"
+      :locale="ui.locale"
     />
   </div>
 </template>
