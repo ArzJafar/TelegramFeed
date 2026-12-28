@@ -28,6 +28,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
+from app.core.runtime_settings import get_effective_trusted_embed_origins
 from app.services.media_backfill_service import MediaBackfillService
 from app.services.setting_service import SettingService
 
@@ -43,7 +44,9 @@ async def lifespan(app: FastAPI):
     # still start if the database is temporarily unavailable).
     try:
         async with SessionLocal() as session:
-            await SettingService(session).seed_defaults()
+            setting_service = SettingService(session)
+            await setting_service.seed_defaults()
+            await setting_service.refresh_runtime_settings()
             # Automatically discover historical posts missing media links.
             # Idempotent and bounded: never blocks startup, never duplicates
             # jobs, and does not reset sync cursors or re-sync channels.
@@ -70,7 +73,7 @@ class CSPMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
-        trusted = settings.trusted_embed_origins_list
+        trusted = get_effective_trusted_embed_origins()
         # CSP origin-source expressions must not be quoted and are validated by
         # Settings (scheme://host[:port], no wildcards/paths/injection).
         frame_ancestors = " ".join(trusted) if trusted else "'none'"
@@ -198,9 +201,7 @@ def _mount_frontend() -> None:
         try:
             candidate = (root_resolved / full_path).resolve()
         except (OSError, ValueError):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Not found"
-            ) from None
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found") from None
         if candidate != root_resolved and not candidate.is_relative_to(root_resolved):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
         if full_path and candidate.is_file():

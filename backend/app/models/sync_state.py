@@ -25,10 +25,16 @@ class SynchronizationState(Base):
         DateTime(timezone=True), nullable=True
     )
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    messages_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    messages_inserted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    messages_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    messages_fetched: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    messages_inserted: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    messages_updated: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     flood_wait_until: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

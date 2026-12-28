@@ -2,7 +2,7 @@
 
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,7 @@ from app.api.deps import get_current_user, require_admin
 from app.core.db import get_db
 from app.models.sync_state import SynchronizationState
 from app.schemas.channel import ChannelCreate, ChannelOut, ChannelUpdate, SyncResult
+from app.services.audit_service import record_audit
 from app.services.channel_service import ChannelService
 from app.services.sync_service import SyncService
 from app.tgfeed.client import normalize_username
@@ -53,6 +54,7 @@ async def list_channels(
 @router.post("", response_model=ChannelOut, status_code=status.HTTP_201_CREATED, tags=["channels"])
 async def create_channel(
     payload: ChannelCreate,
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
@@ -63,6 +65,8 @@ async def create_channel(
     state; the client polls /{id}/sync-status until resolved.
     """
     service = ChannelService(session)
+    if payload.category_id is not None and not await service.category_exists(payload.category_id):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Category not found")
 
     raw = payload.username.strip()
     if _is_private_link(raw):
@@ -104,6 +108,14 @@ async def create_channel(
     # Enqueue a sync job; the worker resolves metadata and syncs.
     sync_service = SyncService(session)
     await sync_service.request_sync(channel.id, mode="manual")
+    await record_audit(
+        session,
+        action="channel.create",
+        user_id=current_user.id,
+        target=str(channel.id),
+        meta={"username": username, "source": source, "category_id": payload.category_id},
+        ip_address=request.client.host if request.client is not None else None,
+    )
     return ChannelOut.model_validate(channel)
 
 
@@ -124,20 +136,36 @@ async def get_channel(
 async def update_channel(
     channel_id: int,
     payload: ChannelUpdate,
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
     service = ChannelService(session)
     fields = payload.model_dump(exclude_unset=True)
+    if (
+        "category_id" in fields
+        and fields["category_id"] is not None
+        and not await service.category_exists(fields["category_id"])
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Category not found")
     channel = await service.update_channel(channel_id, **fields)
     if not channel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+    await record_audit(
+        session,
+        action="channel.update",
+        user_id=current_user.id,
+        target=str(channel_id),
+        meta={"fields": sorted(fields.keys())},
+        ip_address=request.client.host if request.client is not None else None,
+    )
     return ChannelOut.model_validate(channel)
 
 
 @router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["channels"])
 async def delete_channel(
     channel_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
@@ -145,12 +173,20 @@ async def delete_channel(
     ok = await service.delete_channel(channel_id)
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+    await record_audit(
+        session,
+        action="channel.delete",
+        user_id=current_user.id,
+        target=str(channel_id),
+        ip_address=request.client.host if request.client is not None else None,
+    )
     return
 
 
 @router.post("/{channel_id}/sync", response_model=SyncResult, tags=["channels"])
 async def sync_channel(
     channel_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
@@ -163,6 +199,14 @@ async def sync_channel(
     # Enqueue a sync job; the worker performs the actual Telegram sync.
     sync_service = SyncService(session)
     await sync_service.request_sync(channel.id)
+    await record_audit(
+        session,
+        action="channel.sync",
+        user_id=current_user.id,
+        target=str(channel.id),
+        meta={"mode": "manual"},
+        ip_address=request.client.host if request.client is not None else None,
+    )
     return SyncResult(
         channel_id=channel.id,
         fetched=0,

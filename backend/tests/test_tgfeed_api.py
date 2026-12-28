@@ -36,6 +36,7 @@ TABLES = [
         "synchronization_states",
         "application_settings",
         "sync_jobs",
+        "audit_events",
     )
 ]
 

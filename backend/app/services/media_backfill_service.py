@@ -28,6 +28,7 @@ from telethon import errors as telethon_errors
 
 from app.core.config import get_settings
 from app.core.media_policy import DANGEROUS_MIME_TYPES, is_downloadable_mime, normalize_mime
+from app.core.runtime_settings import get_effective_setting
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.media_backfill_job import MediaBackfillJob
@@ -424,13 +425,14 @@ class MediaBackfillService:
             return STATE_UNAVAILABLE
 
         # Refuse oversized media before downloading anything to disk.
-        max_bytes = settings.media_max_size_mb * 1024 * 1024
+        max_size_mb = get_effective_setting("media_max_size_mb")
+        max_bytes = max_size_mb * 1024 * 1024
         size_hint = media_info.get("size_bytes")
         if isinstance(size_hint, int) and size_hint > max_bytes:
             await self._mark_terminal(
                 job,
                 STATE_UNAVAILABLE,
-                f"media exceeds size limit ({settings.media_max_size_mb}MB)",
+                f"media exceeds size limit ({max_size_mb}MB)",
             )
             return STATE_UNAVAILABLE
 
@@ -484,7 +486,7 @@ class MediaBackfillService:
             await self._mark_terminal(
                 job,
                 STATE_UNAVAILABLE,
-                f"media exceeds size limit ({settings.media_max_size_mb}MB)",
+                f"media exceeds size limit ({max_size_mb}MB)",
             )
             return STATE_UNAVAILABLE
 

@@ -53,6 +53,7 @@ TEST_TABLE_NAMES = [
     "application_settings",
     "sync_jobs",
     "media_backfill_jobs",
+    "audit_events",
 ]
 
 
@@ -97,6 +98,7 @@ async def _seed_admin_and_channel(session):
         title="Tech Channel",
         username="tech",
         url="https://t.me/tech",
+        source="mtproto",
     )
     session.add(channel)
     await session.flush()

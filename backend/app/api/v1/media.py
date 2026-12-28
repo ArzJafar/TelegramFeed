@@ -4,7 +4,7 @@ import logging
 import mimetypes
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,9 +13,11 @@ from app.api.deps import get_current_user, require_admin
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.media_policy import safe_disposition
+from app.core.runtime_settings import get_effective_setting
 from app.models.media import Media
 from app.models.sync_job import SyncJob
 from app.schemas.media import MediaDTO
+from app.services.audit_service import record_audit
 from app.services.media_backfill_service import MediaBackfillService
 from app.services.sync_service import SyncService
 
@@ -46,7 +48,7 @@ async def get_media(
 ):
     """Serve a stored media file to an authenticated user."""
     settings = get_settings()
-    if not settings.media_enabled:
+    if not get_effective_setting("media_enabled"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Media disabled")
 
     result = await session.execute(select(Media).where(Media.file_id == file_id))
@@ -63,7 +65,8 @@ async def get_media(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file missing")
 
     # Enforce size limit for retrieval
-    if path.stat().st_size > settings.media_max_size_mb * 1024 * 1024:
+    max_size_mb = get_effective_setting("media_max_size_mb")
+    if path.stat().st_size > max_size_mb * 1024 * 1024:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail="Media exceeds size limit",
@@ -91,8 +94,7 @@ async def get_media_meta(
     current_user=Depends(get_current_user),
 ):
     """Return public media metadata without exposing the internal storage path."""
-    settings = get_settings()
-    if not settings.media_enabled:
+    if not get_effective_setting("media_enabled"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Media disabled")
 
     result = await session.execute(select(Media).where(Media.file_id == file_id))
@@ -113,6 +115,7 @@ async def get_media_meta(
 
 @router.post("/backfill", tags=["media"])
 async def trigger_media_backfill(
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
@@ -142,6 +145,14 @@ async def trigger_media_backfill(
         "Manual media backfill triggered by user %s: %d new job(s)",
         getattr(current_user, "id", None),
         created,
+    )
+    await record_audit(
+        session,
+        action="media.backfill",
+        user_id=current_user.id,
+        target="all",
+        meta={"new_jobs": created},
+        ip_address=request.client.host if request.client is not None else None,
     )
     return {
         "status": "queued",

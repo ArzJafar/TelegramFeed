@@ -28,7 +28,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from app.core.config import get_settings
+from app.core.runtime_settings import get_effective_setting
 
 logger = logging.getLogger("telegramfeed.tgfeed.media")
 
@@ -123,7 +123,7 @@ def detect_video_type(buffer: bytes) -> Optional[tuple[str, str]]:
 
 
 def _max_bytes() -> int:
-    return int(get_settings().media_max_size_mb) * 1024 * 1024
+    return int(get_effective_setting("media_max_size_mb")) * 1024 * 1024
 
 
 def _detect_type(media_kind: str, buffer: bytes) -> Optional[tuple[str, str]]:

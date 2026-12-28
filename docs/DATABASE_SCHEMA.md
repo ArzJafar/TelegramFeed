@@ -63,8 +63,8 @@ Purpose: User-defined channel groupings (Technology, AI, Business, ...).
 | created_at | TIMESTAMPTZ | NO | | default now |
 | updated_at | TIMESTAMPTZ | NO | | default now |
 
-Indexes: PK(id), UQ(slug), FK(user_id).
-Rule: A default category exists; deleting a category reassigns its channels to the default category (does not cascade-delete channels).
+Indexes: PK(id), UQ(slug), IX(name), IX(user_id).
+Rule: Deleting a category detaches its channels by setting `channels.category_id = NULL`; it never deletes channels and does not assign them to a hardcoded/default category.
 
 ### channels
 Purpose: Registered Telegram public channels.
@@ -105,7 +105,7 @@ Purpose: Synchronized Telegram messages. Identity = (channel_id, message_id).
 | content | TEXT | NO | | original message text/HTML, preserved unmodified |
 | content_norm | TEXT | YES | IX | normalized copy for search |
 | media_type | VARCHAR(50) | YES | | `photo`, `video`, `document`, `audio`, `voice`, `animation` |
-| media_file_id | VARCHAR(255) | YES | | reference to media row |
+| media_file_id | BIGINT | YES | FK | media.id ON DELETE SET NULL |
 | views | INTEGER | NO | | default 0 |
 | forwards | INTEGER | NO | | default 0 |
 | replies | INTEGER | NO | | default 0 |
@@ -116,8 +116,9 @@ Purpose: Synchronized Telegram messages. Identity = (channel_id, message_id).
 | created_at | TIMESTAMPTZ | NO | | default now |
 | updated_at | TIMESTAMPTZ | NO | | default now |
 
-PK(channel_id, message_id). FK(channel_id) -> channels.id ON DELETE CASCADE.
-Indexes: grouped_id, sent_at (for feed ordering), content_norm (search).
+PK(channel_id, message_id). FK(channel_id) -> channels.id ON DELETE CASCADE; FK(media_file_id) -> media.id ON DELETE SET NULL.
+Indexes: `(channel_id, sent_at)` composite, `sent_at`, `grouped_id`, `content_norm` (search; plus
+PostgreSQL `pg_trgm` GIN index `ix_posts_content_norm_trgm`).
 
 ### media
 Purpose: Metadata for downloaded Telegram media files.
@@ -138,7 +139,9 @@ Purpose: Metadata for downloaded Telegram media files.
 | source_url | VARCHAR(2048) | YES | | original Telegram CDN URL for web photos (retry source; never served to clients) |
 | created_at | TIMESTAMPTZ | NO | | default now |
 
-Indexes: PK(id), UQ(file_id), sha256 (dedup lookup).
+Indexes: PK(id), UQ(file_id), sha256 (dedup lookup), channel_id.
+FK: `channel_id` -> channels.id ON DELETE SET NULL. Deleting a channel preserves media metadata as
+an orphaned row (`channel_id = NULL`); file/volume cleanup is a separate retention concern.
 Rule: No file is written without MIME validation and size-limit check.
 
 ### post_media
@@ -224,14 +227,59 @@ Purpose: Security-relevant action log (login, logout, channel add/remove, settin
 | ip_address | VARCHAR(64) | YES | | |
 | created_at | TIMESTAMPTZ | NO | | default now |
 
-PK(id). FK(user_id) ON DELETE SET NULL. Index: created_at.
+PK(id). FK(user_id) ON DELETE SET NULL. Indexes: action, created_at, user_id.
+`meta` is `JSONB` on PostgreSQL and JSON on SQLite test databases; it must never contain secrets
+(passwords, API hashes, session tokens). Audit rows are retained if a user is deleted (`user_id`
+becomes NULL). Recorded actions include auth setup/login/failure/logout/profile changes,
+category/channel mutations, sync/reconcile/backfill triggers, settings updates, and Telegram
+setup/connection lifecycle.
+
+### sync_jobs
+Purpose: Durable worker job queue decoupling API requests from Telegram synchronization.
+
+| Field | Type | Null | Key | Notes |
+|-------|------|------|-----|-------|
+| id | BIGINT | NO | PK | autoincrement |
+| channel_id | BIGINT | YES | FK | channels.id ON DELETE SET NULL (added in migration 0006) |
+| mode | VARCHAR(50) | NO | | `manual`, `reconcile`, `auto`, `media_backfill` |
+| status | VARCHAR(50) | NO | | `pending`, `running`, `ok`, `failed` |
+| requested_by | VARCHAR(255) | YES | | |
+| error | TEXT | YES | | |
+| attempts | INTEGER | NO | | default 0 |
+| max_attempts | INTEGER | NO | | default 5 |
+| run_after | TIMESTAMPTZ | YES | | retry backoff eligibility time |
+| lease_until / lease_owner | TIMESTAMPTZ / VARCHAR(255) | YES | | worker lease |
+| created_at / started_at / finished_at | TIMESTAMPTZ | NO / YES / YES | | |
+
+Indexes: `(status, created_at)`, `(run_after, status)`.
+
+### media_backfill_jobs
+Purpose: Resumable lease-aware queue for historical media recovery of MTProto channels.
+
+| Field | Type | Null | Key | Notes |
+|-------|------|------|-----|-------|
+| id | BIGINT | NO | PK | autoincrement |
+| channel_id | BIGINT | NO | FK | channels.id ON DELETE CASCADE |
+| post_message_id | BIGINT | NO | | Telegram message ID |
+| status | VARCHAR(50) | NO | | `pending`, `processing`, `downloaded`, `failed`, `unavailable`, `retry_scheduled` |
+| attempts / max_attempts | INTEGER | NO | | default 0 / 5 |
+| error | TEXT | YES | | |
+| run_after / lease_until | TIMESTAMPTZ | YES | | scheduling/lease |
+| lease_owner | VARCHAR(255) | YES | | |
+| media_id | BIGINT | YES | FK | media.id ON DELETE SET NULL |
+| created_at / started_at / finished_at | TIMESTAMPTZ | NO / YES / YES | | |
+
+Indexes: unique `(channel_id, post_message_id)` (`uq_media_backfill_jobs_channel_message`),
+`(status, run_after)`, plus `channel_id` and `post_message_id` indexes.
 
 ## 3. Constraints & Business Rules
 
 1. `(channel_id, message_id)` is the only stable post identity — never renumbered.
 2. A channel's `username` is unique when present; channels without usernames can still be added by internal ID.
-3. Deleting a category does NOT delete its channels; they fall back to the default category.
-4. Deleting a channel cascades: its posts, media references, reading_states, bookmarks, and sync state are removed.
+3. Deleting a category does NOT delete its channels; it sets `channels.category_id = NULL`.
+4. Deleting a channel removes its posts (and cascade rows: `post_media`, `reading_states`,
+   `bookmarks`), `synchronization_states`, and `media_backfill_jobs`. Historical `media` rows and
+   `sync_jobs` history are preserved with `channel_id = NULL` (FK `ON DELETE SET NULL`).
 5. Read/unread and bookmark rows exist per user; MVP creates exactly one admin user.
 6. Media files are validated by MIME type and size before being written; no executable MIME types allowed.
 7. `content` holds sanitized HTML for storage/rendering (web posts are allow-list sanitized on the
@@ -251,7 +299,10 @@ PK(id). FK(user_id) ON DELETE SET NULL. Index: created_at.
 - `channels(username)` — channel lookup
 - `channels(category_id)` — category filtering
 - `synchronization_states(channel_id)` — PK
-- `audit_events(created_at)` — log retention queries
+- `categories(user_id)`, `categories(name)` — filtering/list
+- `audit_events(created_at)`, `audit_events(user_id)`, `audit_events(action)` — retention/audit queries
+- `sync_jobs(status, created_at)`, `sync_jobs(run_after, status)` — worker polling
+- `media_backfill_jobs(status, run_after)` + unique `(channel_id, post_message_id)` — backfill queue
 
 ## 5. Entity-Relationship Diagram (Mermaid)
 
@@ -283,7 +334,10 @@ erDiagram
 
 ## 6. Migrations
 
-- Initial migration creates all tables, indexes, and the default category + admin user seed (admin created via setup flow, not hard-coded).
+- Initial migration creates all tables/indexes (admin is created via the setup flow, not hard-coded).
+- Migration 0005 adds `channels.source` (`web`/`mtproto`, default `web`, check constraint) and
+  ordered `post_media`; migration 0006 aligns ORM/migration drift (`sync_jobs.channel_id` FK,
+  `audit_events.meta` JSONB on PostgreSQL, missing indexes).
 - Each subsequent schema change = a new Alembic revision with `upgrade`/`downgrade`.
 - Migrations run at startup (one-shot) or via `alembic upgrade head` before the API serves requests.
 - No `create_all` / `init_db` at runtime in production.

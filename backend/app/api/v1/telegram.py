@@ -19,6 +19,7 @@ from app.core.db import get_db
 from app.core.rate_limit import enforce_auth_rate_limit
 from app.models.user import User
 from app.schemas.base import BaseSchema
+from app.services.audit_service import record_audit
 from app.services.setting_service import SettingService
 from app.services.telegram_service import TelegramAuthError, TelegramAuthService
 
@@ -102,6 +103,13 @@ async def telegram_setup(
     enforce_auth_rate_limit(f"telegram-setup:{current_user.id}:{_client_ip(request)}")
     service = SettingService(session)
     await service.set_telegram_credentials(payload.api_id, payload.api_hash)
+    await record_audit(
+        session,
+        action="telegram.setup",
+        user_id=current_user.id,
+        target="credentials",
+        ip_address=_client_ip(request),
+    )
 
     return TelegramResponse(
         ok=True,
@@ -126,6 +134,12 @@ async def telegram_connect_start(
         )
     try:
         await svc.send_code(payload.phone)
+        await record_audit(
+            session,
+            action="telegram.connect_start",
+            user_id=current_user.id,
+            ip_address=_client_ip(request),
+        )
         return TelegramResponse(ok=True, detail="Code sent. Enter it in the next step.")
     except TelegramAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
@@ -143,6 +157,13 @@ async def telegram_connect_code(
     svc = _auth_service(current_user.id, session)
     try:
         await svc.sign_in_with_code(payload.code)
+        await record_audit(
+            session,
+            action="telegram.connect_code",
+            user_id=current_user.id,
+            meta={"needs_password": bool(svc._state().get("needs_password"))},
+            ip_address=_client_ip(request),
+        )
         if svc._state().get("needs_password"):
             return TelegramResponse(ok=True, detail="Two-step verification password required.")
         return TelegramResponse(ok=True, detail="Telegram connected successfully.")
@@ -162,6 +183,12 @@ async def telegram_connect_password(
     svc = _auth_service(current_user.id, session)
     try:
         await svc.sign_in_with_password(payload.password)
+        await record_audit(
+            session,
+            action="telegram.connect_password",
+            user_id=current_user.id,
+            ip_address=_client_ip(request),
+        )
         return TelegramResponse(ok=True, detail="Telegram connected successfully (2FA verified).")
     except TelegramAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
@@ -169,6 +196,7 @@ async def telegram_connect_password(
 
 @router.post("/disconnect", response_model=TelegramResponse, tags=["telegram"])
 async def telegram_disconnect(
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
@@ -176,4 +204,10 @@ async def telegram_disconnect(
     svc = _auth_service(current_user.id, session)
     await svc.disconnect()
     svc._state().clear()
+    await record_audit(
+        session,
+        action="telegram.disconnect",
+        user_id=current_user.id,
+        ip_address=_client_ip(request),
+    )
     return TelegramResponse(ok=True, detail="Disconnected.")

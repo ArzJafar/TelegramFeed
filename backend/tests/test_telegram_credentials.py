@@ -28,6 +28,7 @@ TEST_TABLE_NAMES = [
     "synchronization_states",
     "application_settings",
     "sync_jobs",
+    "audit_events",
 ]
 
 

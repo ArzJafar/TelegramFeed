@@ -67,15 +67,40 @@ Status values: `OPEN`, `IN_PROGRESS`, `FIXED`, `DEFERRED` (with reason), `BLOCKE
 
 | ID | Finding | Evidence | Severity | Status |
 |----|---------|----------|----------|--------|
-| API-01 | Feed/search date query params typed `str` compared to datetime columns; `sort` uses arbitrary `getattr` | `api/v1/feed.py`, `search.py`, `feed_service.py`, `search_service.py` | High | OPEN |
-| API-02 | Search normalizes punctuation-only queries to `%%` and returns the entire corpus | `telegram/normalizer.py`, `search_service.py` | High | OPEN |
-| API-03 | Feed/search load all PostMedia links and all bookmarks for channels on a page; read states not scoped to page | `feed_service.py`, `search_service.py` | Medium | OPEN |
-| API-04 | `/sync/status` omits channel `source`, always reporting default `mtproto`; category names not populated | `api/v1/sync.py` | Medium | OPEN |
-| API-05 | Unbounded job list `limit` params; missing channel/category validation on create/update | `api/v1/sync.py`, `media.py`, `channels.py` | Medium | OPEN |
-| API-06 | Settings UI writes DB settings that runtime never reads (env/config only) | `setting_service.py`, `settings.py`, docs | Medium | OPEN |
-| API-07 | Model/migration drift: Integer vs BigInteger ids, default `source` mismatch (`web` DB vs `mtproto` model), `AuditEvent.meta` JSONB vs JSON, missing backfill unique constraint, no `0006` migration | `app/models/*`, `migrations/versions/*` | Medium | OPEN |
-| API-08 | Category/channel delete and FK cleanup semantics; deleted channel leaves audit/media orphan expectations undocumented | services/routes | Medium | OPEN |
-| API-09 | No audit logging for administrative/auth actions despite model | `app/models/audit_event.py` | Low | OPEN |
+| API-01 | Feed/search date query params typed `str` compared to datetime columns; `sort` uses arbitrary `getattr` | `api/v1/feed.py`, `search.py`, `feed_service.py`, `search_service.py` | High | FIXED |
+| API-02 | Search normalizes punctuation-only queries to `%%` and returns the entire corpus | `telegram/normalizer.py`, `search_service.py` | High | FIXED |
+| API-03 | Feed/search load all PostMedia links and all bookmarks for channels on a page; read states not scoped to page | `feed_service.py`, `search_service.py` | Medium | FIXED |
+| API-04 | `/sync/status` omits channel `source`, always reporting default `mtproto`; category names not populated | `api/v1/sync.py` | Medium | FIXED |
+| API-05 | Unbounded job list `limit` params; missing channel/category validation on create/update | `api/v1/sync.py`, `media.py`, `channels.py` | Medium | FIXED |
+| API-06 | Settings UI writes DB settings that runtime never reads (env/config only) | `setting_service.py`, `settings.py`, docs | Medium | FIXED |
+| API-07 | Model/migration drift: Integer vs BigInteger ids, default `source` mismatch (`web` DB vs `mtproto` model), `AuditEvent.meta` JSONB vs JSON, missing backfill unique constraint, no `0006` migration | `app/models/*`, `migrations/versions/*` | Medium | FIXED |
+| API-08 | Category/channel delete and FK cleanup semantics; deleted channel leaves audit/media orphan expectations undocumented | services/routes | Medium | FIXED |
+| API-09 | No audit logging for administrative/auth actions despite model | `app/models/audit_event.py` | Low | FIXED |
+
+### Phase 4 implementation notes
+
+- Validation: feed/search schemas and routes use `datetime` query parameters and the shared
+  `SORT_QUERY_PATTERN`; invalid sort/date values return 422. Punctuation-only search queries
+  normalize to empty and return an empty result set.
+- Query scoping: feed/search relation loading (`post_media`, `reading_states`, `bookmarks`,
+  channels/categories/media) is restricted to the exact `(channel_id, message_id)` keys on the
+  current page.
+- Models/migrations: shared `BigInt` variant keeps PostgreSQL `BIGINT` while allowing SQLite
+  autoincrement in tests; migration `0006` adds `sync_jobs.channel_id` FK (`ON DELETE SET NULL`),
+  converts `audit_events.meta` to `JSONB` on PostgreSQL, and adds missing indexes. Migration
+  `0002` downgrade now refuses to drop unmappable (`telegram_id IS NULL`) channels.
+- Deletion: deleting a channel removes its posts/read state/bookmarks/post-media/sync-state and
+  backfill jobs, detaches media and sync-job history (`channel_id = NULL`), and is documented in
+  `docs/DATABASE_SCHEMA.md`. Deleting a category detaches channels (`category_id = NULL`).
+- Settings: runtime-configurable keys (`trusted_embed_origins`, `media_enabled`,
+  `media_max_size_mb`, `sync_interval_seconds`, `sync_history_limit`) are validated on update,
+  stored as DB overrides over the env/config baseline, and applied immediately in the API and at
+  the start of each worker loop. Setting a value to `null` clears the override.
+- Audit: auth/admin actions record `audit_events` rows without secrets (login failures, setup,
+  logout, profile/password changes, category/channel CRUD, sync/backfill triggers, settings
+  updates, Telegram setup/connection lifecycle).
+- Verification: `backend/tests/test_backend_phase4.py` plus full backend suite
+  (`167 passed, 4 skipped`) and `ruff check app migrations tests` clean.
 
 ## Phase 5 — Frontend
 

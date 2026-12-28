@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.runtime_settings import get_effective_setting
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.post import Post
@@ -308,7 +309,7 @@ class WebSyncService:
             media_ids.append(media.id)
             await self.session.flush()
 
-            if not settings.media_enabled:
+            if not get_effective_setting("media_enabled", fallback=settings.media_enabled):
                 continue
 
             disk_path = media_root / media.storage_path if media.storage_path else None

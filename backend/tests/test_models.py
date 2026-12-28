@@ -10,16 +10,9 @@ from app.models.channel import Channel
 from app.models.post import Post
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-# Tables that use PostgreSQL-only types in models (excluded from SQLite check)
-PG_ONLY_TABLES = {"audit_events"}
-
 
 def _sqlite_tables():
-    from app.models.base import Base
-
-    return [
-        Base.metadata.tables[name] for name in Base.metadata.tables if name not in PG_ONLY_TABLES
-    ]
+    return list(Base.metadata.tables.values())
 
 
 @pytest.mark.asyncio

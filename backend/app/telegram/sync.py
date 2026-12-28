@@ -19,6 +19,7 @@ from telethon import errors
 
 from app.core.config import get_settings
 from app.core.media_policy import is_downloadable_mime, normalize_mime
+from app.core.runtime_settings import get_effective_setting
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.post import Post
@@ -54,7 +55,7 @@ class SyncService:
         client = await telegram_client.get_client()
         channel_id = channel.id
 
-        limit = limit or channel.sync_history_limit or settings.sync_history_limit
+        limit = limit or channel.sync_history_limit or get_effective_setting("sync_history_limit")
 
         # Resolve entity via telegram_id/username (never the surrogate id).
         telegram_identity = channel.username or channel.telegram_id
@@ -351,7 +352,11 @@ class SyncService:
 
         Respects media_enabled and the size limit. Does not download huge files.
         """
-        if not settings.media_enabled or not data.get("media_type") or not data.get("file_id"):
+        if (
+            not get_effective_setting("media_enabled")
+            or not data.get("media_type")
+            or not data.get("file_id")
+        ):
             return
         mime = normalize_mime(data.get("mime_type"))
         if not is_downloadable_mime(mime):
@@ -376,7 +381,7 @@ class SyncService:
                 "Cannot download media: no telegram identity (channel_id=%s)", channel_id
             )
             return
-        max_bytes = settings.media_max_size_mb * 1024 * 1024
+        max_bytes = get_effective_setting("media_max_size_mb") * 1024 * 1024
         size_hint = data.get("size_bytes")
         if isinstance(size_hint, int) and size_hint > max_bytes:
             logger.info(
@@ -429,9 +434,7 @@ class SyncService:
             media.mime_type = mime
             await self.session.commit()
         except Exception as exc:
-            logger.warning(
-                "Media download failed for %s/%s: %s", channel_id, post.message_id, exc
-            )
+            logger.warning("Media download failed for %s/%s: %s", channel_id, post.message_id, exc)
 
     async def _upsert_sync_state(
         self, channel_id: int, fetched: int, inserted: int, updated: int

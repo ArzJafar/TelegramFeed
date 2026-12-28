@@ -40,15 +40,17 @@ class Post(Base):
     grouped_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    content_norm: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content_norm: Mapped[Optional[str]] = mapped_column(Text, nullable=True, index=True)
     media_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     media_file_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("media.id", ondelete="SET NULL"), nullable=True
+        BigInteger, ForeignKey("media.id", ondelete="SET NULL"), nullable=True
     )
-    views: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    forwards: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    replies: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    is_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    views: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    forwards: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    replies: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    is_edited: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     tg_link: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)

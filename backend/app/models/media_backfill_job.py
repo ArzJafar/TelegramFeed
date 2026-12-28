@@ -3,10 +3,19 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base
+from app.models.base import Base, BigInt
 
 
 class MediaBackfillJob(Base):
@@ -22,15 +31,28 @@ class MediaBackfillJob(Base):
     """
 
     __tablename__ = "media_backfill_jobs"
+    __table_args__ = (
+        Index(
+            "uq_media_backfill_jobs_channel_message",
+            "channel_id",
+            "post_message_id",
+            unique=True,
+        ),
+        Index("ix_media_backfill_jobs_status_run_after", "status", "run_after"),
+    )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInt, primary_key=True, autoincrement=True)
     channel_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("channels.id", ondelete="CASCADE"), nullable=False, index=True
     )
     post_message_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(50), nullable=False, server_default="pending")
-    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
-    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="5")
+    status: Mapped[str] = mapped_column(
+        String(50), nullable=False, server_default="pending", default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="5", default=5
+    )
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     run_after: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -60,10 +60,15 @@ HTTP status reflects the error category (400, 401, 403, 404, 409, 429, 500).
 | A2 | POST | `/auth/logout` | Destroy current session | Session |
 | A3 | GET | `/auth/me` | Return current user | Session |
 | A4 | POST | `/auth/setup` | First-time admin creation (no existing users) | None (guarded) |
+| A5 | GET | `/auth/status` | Public setup-required status | None |
+| A6 | PATCH | `/auth/me` | Update email and/or password (password requires `current_password`) | Session |
 
 **Login request body:** `{ "username": "...", "password": "..." }`
 **Login response:** `{ "user": { "id", "username", "role" } }`
 **Setup:** Only allowed when `users` table is empty; creates the first admin. Afterwards returns 403.
+Password changes require `current_password`, rotate the session cookie, and invalidate all other sessions.
+Auth and administrative mutations (category/channel CRUD, sync/backfill triggers, settings updates,
+Telegram setup/connect lifecycle) are recorded in `audit_events` without secrets.
 
 ---
 
@@ -86,7 +91,7 @@ Future: full user CRUD (multi-user, post-MVP).
 | C2 | POST | `/channels` | Add a channel | Session (admin) |
 | C3 | GET | `/channels/{id}` | Channel detail + sync state | Session |
 | C4 | PATCH | `/channels/{id}` | Update (category, note, enable/disable, auto-sync, history limit) | Session (admin) |
-| C5 | DELETE | `/channels/{id}` | Remove channel + cascade data | Session (admin) |
+| C5 | DELETE | `/channels/{id}` | Remove channel, posts/state, detach media & sync-job history | Session (admin) |
 | C6 | POST | `/channels/{id}/sync` | Trigger manual synchronization | Session (admin) |
 | C7 | GET | `/channels/{id}/sync-status` | Sync state, last attempt, errors | Session |
 
@@ -106,6 +111,14 @@ credentials needed). Private/invite links (`t.me/+...`, `joinchat`, `/c/`) remai
 
 **C2 response:** channel object including `sync_state`.
 
+**C2/C4 validation:** `category_id` must reference an existing category (otherwise 400). Explicit
+`null` is rejected (422) for non-nullable fields (`title`, `is_enabled`, `sync_auto`,
+`sync_history_limit`); explicit null clears nullable `category_id`/`description`.
+
+**C5 delete semantics:** deletes the channel's posts (and their `post_media`, `reading_states`,
+`bookmarks`), sync state, and media-backfill jobs. Historical `media` rows and `sync_jobs` history
+are preserved with `channel_id = NULL`. See `docs/DATABASE_SCHEMA.md`.
+
 ---
 
 ## 5. Categories
@@ -115,7 +128,7 @@ credentials needed). Private/invite links (`t.me/+...`, `joinchat`, `/c/`) remai
 | CAT1 | GET | `/categories` | List categories | Session |
 | CAT2 | POST | `/categories` | Create category | Session (admin) |
 | CAT3 | PATCH | `/categories/{id}` | Rename / update description | Session (admin) |
-| CAT4 | DELETE | `/categories/{id}` | Delete (channels reassigned to default) | Session (admin) |
+| CAT4 | DELETE | `/categories/{id}` | Delete category; channels are detached (`category_id = NULL`) | Session (admin) |
 
 ---
 
@@ -160,7 +173,7 @@ credentials needed). Private/invite links (`t.me/+...`, `joinchat`, `/c/`) remai
 
 **Query params:** `q`, `channel_id`, `category_id`, `start_date`, `end_date`, `is_read`, `page`, `page_size`, `sort`.
 
-Search uses PostgreSQL FTS + trigram over normalized content; query is passed through the Persian normalization layer. Returns the same paginated envelope as `/feed`.
+Search uses PostgreSQL FTS + trigram over normalized content; query is passed through the Persian normalization layer. Punctuation-only queries with no normalized content return an empty result set (`items: []`, `total: 0`, `pages: 0`). Invalid `sort`/date parameters return 422. Returns the same paginated envelope as `/feed`.
 
 ---
 
@@ -203,7 +216,11 @@ Media delivered with validated `Content-Type`; `Content-Disposition: inline` for
 | ST1 | GET | `/settings` | List application settings | Session (admin) |
 | ST2 | PATCH | `/settings/{key}` | Update a setting | Session (admin) |
 
-Settings: `app_name`, `public_base_url`, `app_base_path`, `trusted_embed_origins`, `media_max_size_mb`, `media_enabled`, `sync_interval_seconds`, `search_language`, `theme`.
+Runtime-configurable keys (validated on PATCH; unknown keys return 400, invalid values 422):
+`trusted_embed_origins`, `media_enabled`, `media_max_size_mb` (1–10240),
+`sync_interval_seconds` (60–604800), `sync_history_limit` (1–10000).
+Values stored in the database override the env/config baseline at runtime; `{"value": null}` clears
+the override and re-inherits the baseline. See `docs/configuration.md` for precedence details.
 
 ---
 

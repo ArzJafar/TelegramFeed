@@ -17,9 +17,11 @@ from sqlalchemy import or_, select, update
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.logging import setup_logging
+from app.core.runtime_settings import get_effective_setting
 from app.models.channel import Channel
 from app.models.sync_job import SyncJob
 from app.services.media_backfill_service import MediaBackfillService
+from app.services.setting_service import SettingService
 from app.services.sync_service import SyncService
 from app.telegram.sync import SyncService as TelegramSyncService
 from app.tgfeed.sync import WebSyncService
@@ -99,7 +101,7 @@ async def _enqueue_auto_sync(session, now: datetime) -> int:
         select(Channel).where(Channel.is_enabled.is_(True), Channel.sync_auto.is_(True))
     )
     channels = result.scalars().all()
-    interval = max(settings.sync_interval_seconds, 60)
+    interval = max(get_effective_setting("sync_interval_seconds"), 60)
     enqueued = 0
     for ch in channels:
         due = (
@@ -236,7 +238,7 @@ async def _run_job(job: SyncJob) -> None:
                     result.error = None
             elif job.mode == "reconcile":
                 stats = await TelegramSyncService(session).reconcile_all(
-                    limit_per_channel=settings.sync_history_limit
+                    limit_per_channel=get_effective_setting("sync_history_limit")
                 )
                 result.status = "ok"
                 result.error = None
@@ -338,6 +340,11 @@ async def worker_loop() -> None:
     while True:
         try:
             async with SessionLocal() as session:
+                # Pick up administrator-managed runtime settings once per loop.
+                try:
+                    await SettingService(session).refresh_runtime_settings()
+                except Exception as exc:
+                    logger.warning("Runtime settings refresh failed: %s", exc)
                 # Recover stale leases after restarts / crashes (cheap, idempotent).
                 recovered = await _recover_stale_leases(session)
                 if recovered:

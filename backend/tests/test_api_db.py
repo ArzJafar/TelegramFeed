@@ -35,7 +35,8 @@ TEST_TABLE_NAMES = [
     "bookmarks",
     "synchronization_states",
     "application_settings",
-    "sync_jobs",  # exclude audit_events (JSONB PG-only)
+    "sync_jobs",
+    "audit_events",
 ]
 
 

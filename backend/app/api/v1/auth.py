@@ -21,6 +21,7 @@ from app.schemas.auth import (
     UserOut,
     UserUpdate,
 )
+from app.services.audit_service import record_audit
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -98,6 +99,13 @@ async def setup(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Setup already completed")
     user_session = await auth_service.create_session(user)
     _set_session_cookie(response, user_session.raw_token)  # type: ignore[attr-defined]
+    await record_audit(
+        session,
+        action="auth.setup",
+        user_id=user.id,
+        target=user.username,
+        ip_address=_client_ip(request),
+    )
     return SetupResponse(user=UserOut.model_validate(user))
 
 
@@ -114,15 +122,29 @@ async def login(
     auth_service = AuthService(session)
     user = await auth_service.authenticate(payload.username, payload.password)
     if not user:
+        await record_audit(
+            session,
+            action="auth.login_failed",
+            target=payload.username.strip()[:255],
+            ip_address=_client_ip(request),
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     auth_rate_limiter.reset(rate_key)
     user_session = await auth_service.create_session(user)
     _set_session_cookie(response, user_session.raw_token)  # type: ignore[attr-defined]
+    await record_audit(
+        session,
+        action="auth.login",
+        user_id=user.id,
+        target=user.username,
+        ip_address=_client_ip(request),
+    )
     return LoginResponse(user=UserOut.model_validate(user))
 
 
 @router.post("/logout", tags=["auth"])
 async def logout(
+    request: Request,
     response: Response,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -132,6 +154,13 @@ async def logout(
     auth_service = AuthService(session)
     if session_token:
         await auth_service.destroy_session(session_token)
+    await record_audit(
+        session,
+        action="auth.logout",
+        user_id=current_user.id,
+        target=current_user.username,
+        ip_address=_client_ip(request),
+    )
     _clear_session_cookie(response)
     return {"detail": "logged out"}
 
@@ -163,6 +192,7 @@ async def update_me(
                 detail="Current password is incorrect",
             )
 
+    email_changed = False
     if "email" in fields:
         new_email = fields["email"]
         if new_email != current_user.email:
@@ -175,6 +205,7 @@ async def update_me(
                         status_code=status.HTTP_409_CONFLICT, detail="Email already in use"
                     )
             current_user.email = new_email
+            email_changed = True
 
     password_changed = "password" in fields and fields["password"] is not None
     if password_changed:
@@ -195,4 +226,12 @@ async def update_me(
         new_session = await auth_service.create_session(current_user)
         _set_session_cookie(response, new_session.raw_token)  # type: ignore[attr-defined]
 
+    await record_audit(
+        session,
+        action="auth.update_me",
+        user_id=current_user.id,
+        target=current_user.username,
+        meta={"email_changed": email_changed, "password_changed": password_changed},
+        ip_address=_client_ip(request),
+    )
     return UserOut.model_validate(current_user)

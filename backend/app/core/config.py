@@ -33,7 +33,7 @@ def _normalize_origin(raw: str) -> str:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
-def _parse_origins(raw: str) -> list[str]:
+def parse_origins(raw: str) -> list[str]:
     if not raw:
         return []
     origins: list[str] = []
@@ -103,11 +103,11 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return _parse_origins(self.cors_origins)
+        return parse_origins(self.cors_origins)
 
     @property
     def trusted_embed_origins_list(self) -> list[str]:
-        return _parse_origins(self.trusted_embed_origins)
+        return parse_origins(self.trusted_embed_origins)
 
     @property
     def cookie_secure(self) -> bool:
