@@ -193,15 +193,24 @@ class MediaBackfillService:
         return created
 
     async def has_pending_jobs(self) -> bool:
-        """Return True if any backfill job is pending, processing, or retryable."""
+        """Return True if any backfill job is due now.
+
+        Future retry_scheduled jobs (run_after in the future) and active
+        processing leases are not considered immediately due, preventing tight
+        reschedule loops while still letting the worker wake up when due.
+        """
+        now = datetime.now(timezone.utc)
+        due_retry = and_(
+            MediaBackfillJob.status.in_([STATE_PENDING, STATE_RETRY_SCHEDULED]),
+            or_(MediaBackfillJob.run_after.is_(None), MediaBackfillJob.run_after <= now),
+            or_(MediaBackfillJob.lease_until.is_(None), MediaBackfillJob.lease_until <= now),
+        )
+        stale_processing = and_(
+            MediaBackfillJob.status == STATE_PROCESSING,
+            or_(MediaBackfillJob.lease_until.is_(None), MediaBackfillJob.lease_until <= now),
+        )
         result = await self.session.execute(
-            select(MediaBackfillJob.id)
-            .where(
-                MediaBackfillJob.status.in_(
-                    [STATE_PENDING, STATE_PROCESSING, STATE_RETRY_SCHEDULED]
-                )
-            )
-            .limit(1)
+            select(MediaBackfillJob.id).where(or_(due_retry, stale_processing)).limit(1)
         )
         return result.scalar_one_or_none() is not None
 
@@ -414,6 +423,17 @@ class MediaBackfillService:
             )
             return STATE_UNAVAILABLE
 
+        # Refuse oversized media before downloading anything to disk.
+        max_bytes = settings.media_max_size_mb * 1024 * 1024
+        size_hint = media_info.get("size_bytes")
+        if isinstance(size_hint, int) and size_hint > max_bytes:
+            await self._mark_terminal(
+                job,
+                STATE_UNAVAILABLE,
+                f"media exceeds size limit ({settings.media_max_size_mb}MB)",
+            )
+            return STATE_UNAVAILABLE
+
         # Check for an existing Media record (dedup by Telegram file_id, not PK).
         media = await self._get_media_by_file_id(file_id)
         if media is None:
@@ -459,7 +479,7 @@ class MediaBackfillService:
             raise
 
         size = dest.stat().st_size if dest.exists() else 0
-        if size > settings.media_max_size_mb * 1024 * 1024:
+        if size > max_bytes:
             dest.unlink(missing_ok=True)
             await self._mark_terminal(
                 job,

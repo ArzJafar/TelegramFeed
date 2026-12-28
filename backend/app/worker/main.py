@@ -165,6 +165,14 @@ async def _run_job(job: SyncJob) -> None:
 
         now = datetime.now(timezone.utc)
 
+        if job_mode not in ("media_backfill", "reconcile", "manual", "auto"):
+            result.status = "failed"
+            result.error = f"Unknown sync job mode: {job_mode}"
+            result.finished_at = now
+            await session.commit()
+            logger.error("Sync job %s has unknown mode %r", job_id, job_mode)
+            return
+
         try:
             if job.mode == "media_backfill":
                 backfill_service = MediaBackfillService(session)
@@ -226,13 +234,19 @@ async def _run_job(job: SyncJob) -> None:
                 else:
                     result.status = "ok"
                     result.error = None
-            elif job.mode == "reconcile" or job.channel_id is None:
+            elif job.mode == "reconcile":
                 stats = await TelegramSyncService(session).reconcile_all(
                     limit_per_channel=settings.sync_history_limit
                 )
                 result.status = "ok"
                 result.error = None
             else:
+                if job.channel_id is None:
+                    result.status = "failed"
+                    result.error = f"Channel is required for mode '{job_mode}'"
+                    result.finished_at = now
+                    await session.commit()
+                    return
                 channel = await session.get(Channel, job.channel_id)
                 if channel is None:
                     result.status = "failed"
@@ -276,7 +290,10 @@ async def _run_job(job: SyncJob) -> None:
                         result.lease_owner = None
                         result.run_after = now + timedelta(seconds=_backoff_seconds(job_attempts))
 
-            result.finished_at = result.finished_at or now
+            if result.status in ("ok", "failed"):
+                result.finished_at = result.finished_at or now
+            else:
+                result.finished_at = None
             await session.commit()
             logger.info(
                 "Sync job %s finished: mode=%s status=%s attempts=%s",
@@ -292,9 +309,20 @@ async def _run_job(job: SyncJob) -> None:
             result = await session.get(SyncJob, job_id)
             if result is None:
                 return
-            result.status = "failed"
+            failed_at = datetime.now(timezone.utc)
             result.error = str(exc)[:1000]
-            result.finished_at = datetime.now(timezone.utc)
+            if job_attempts >= job_max_attempts:
+                result.status = "failed"
+                result.finished_at = failed_at
+                result.lease_until = None
+                result.lease_owner = None
+            else:
+                # Transient exception: honor retry policy with backoff.
+                result.status = "pending"
+                result.finished_at = None
+                result.lease_until = None
+                result.lease_owner = None
+                result.run_after = failed_at + timedelta(seconds=_backoff_seconds(job_attempts))
             await session.commit()
 
 

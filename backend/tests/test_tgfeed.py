@@ -646,10 +646,11 @@ async def test_web_sync_preserves_read_bookmark_state_and_detects_real_edits(see
     async with Session() as session:
         channel = await session.get(Channel, channel_id)
         await WebSyncService(session).sync_channel(channel)
-        reading = await session.get(
-            ReadingState, {"user_id": 1, "channel_id": channel_id, "message_id": 1}
+        session.add(
+            ReadingState(
+                user_id=1, channel_id=channel_id, message_id=1, is_read=True
+            )
         )
-        reading.is_read = True
         session.add(Bookmark(user_id=1, channel_id=channel_id, message_id=1))
         post = await session.get(Post, {"channel_id": channel_id, "message_id": 1})
         post.views = 123

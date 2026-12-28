@@ -52,15 +52,15 @@ Status values: `OPEN`, `IN_PROGRESS`, `FIXED`, `DEFERRED` (with reason), `BLOCKE
 
 | ID | Finding | Evidence | Severity | Status |
 |----|---------|----------|----------|--------|
-| TG-01 | `_extract_media` uses `media.id` instead of the photo/document id and omits photo MIME type, producing empty `file_id`s | `app/telegram/message_normalizer.py` | Critical | OPEN |
-| TG-02 | Sync uses `min_id` newest-first with a fixed limit, permanently skipping backlog older than the limit and never refreshing edited older messages | `app/telegram/sync.py` | High | OPEN |
-| TG-03 | Rate-limit state writes nonexistent `SynchronizationState.last_sync_status`/`last_attempt_at` mismatch; errors can leave session dirty | `app/telegram/sync.py` `_mark_rate_limited` | High | OPEN |
-| TG-04 | Media downloaded fully before size check | `sync.py`, `media_backfill_service.py` | Medium | OPEN |
-| TG-05 | Read states hardcoded to `user_id=1` | `telegram/sync.py`, `tgfeed/sync.py` | Medium | OPEN |
-| TG-06 | Backfill `has_pending_jobs` treats future-retry jobs as immediately pending, causing tight reschedule loops | `media_backfill_service.py` | Medium | OPEN |
-| TG-07 | Backfill downloads explicit `application/*` types broadly; dangerous MIME list incomplete | `media_backfill_service.py` | High | OPEN |
-| TG-08 | Worker exception handler marks jobs failed without honoring retry/backoff; unknown modes can be treated as reconcile | `worker/main.py` | Medium | OPEN |
-| TG-09 | HTTP client per-request cleanup and preview fallback policy | `tgfeed/client.py`, `web_preview.py` | Low | OPEN |
+| TG-01 | `_extract_media` uses `media.id` instead of the photo/document id and omits photo MIME type, producing empty `file_id`s | `app/telegram/message_normalizer.py` | Critical | FIXED |
+| TG-02 | Sync uses `min_id` newest-first with a fixed limit, permanently skipping backlog older than the limit and never refreshing edited older messages | `app/telegram/sync.py` | High | FIXED |
+| TG-03 | Rate-limit state writes nonexistent `SynchronizationState.last_sync_status`/`last_attempt_at` mismatch; errors can leave session dirty | `app/telegram/sync.py` `_mark_rate_limited` | High | FIXED |
+| TG-04 | Media downloaded fully before size check | `sync.py`, `media_backfill_service.py` | Medium | FIXED |
+| TG-05 | Read states hardcoded to `user_id=1` | `telegram/sync.py`, `tgfeed/sync.py` | Medium | FIXED |
+| TG-06 | Backfill `has_pending_jobs` treats future-retry jobs as immediately pending, causing tight reschedule loops | `media_backfill_service.py` | Medium | FIXED |
+| TG-07 | Backfill downloads explicit `application/*` types broadly; dangerous MIME list incomplete | `media_backfill_service.py` | High | FIXED |
+| TG-08 | Worker exception handler marks jobs failed without honoring retry/backoff; unknown modes can be treated as reconcile | `worker/main.py` | Medium | FIXED |
+| TG-09 | HTTP client per-request cleanup and preview fallback policy | `tgfeed/client.py`, `web_preview.py` | Low | FIXED |
 | TG-10 | Telegram session/worker concurrency and web channel backlog limits | `telegram_service.py`, `tgfeed/sync.py` | Blocked (requires product decision/live Telegram) | OPEN |
 
 ## Phase 4 — Backend API, DB & Models

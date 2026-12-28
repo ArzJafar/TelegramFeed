@@ -53,11 +53,38 @@ def _extract_media(message: Message) -> Optional[dict]:
 
     if isinstance(media, MessageMediaPhoto):
         info["media_type"] = "photo"
+        # Telegram photos are always JPEG on the wire. The photo object carries
+        # the stable file id; MessageMediaPhoto itself has no id attribute.
+        info["mime_type"] = "image/jpeg"
+        photo = getattr(media, "photo", None)
+        photo_id = getattr(photo, "id", None) if photo is not None else None
+        if photo_id is not None:
+            info["file_id"] = str(photo_id)
+        width = height = size = None
+        for size_obj in getattr(photo, "sizes", None) or []:
+            w = getattr(size_obj, "w", None)
+            h = getattr(size_obj, "h", None)
+            if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+                width, height = w, h
+            sz = getattr(size_obj, "size", None)
+            if isinstance(sz, int) and sz > 0:
+                size = sz
+        if width is not None:
+            info["width"] = width
+            info["height"] = height
+        if size is not None:
+            info["size_bytes"] = size
     elif isinstance(media, MessageMediaDocument):
-        doc = media.document
+        doc = getattr(media, "document", None)
         info["media_type"] = "document"
         mime = getattr(doc, "mime_type", None) if doc else None
         info["mime_type"] = mime
+        doc_id = getattr(doc, "id", None) if doc is not None else None
+        if doc_id is not None:
+            info["file_id"] = str(doc_id)
+        doc_size = getattr(doc, "size", None) if doc is not None else None
+        if isinstance(doc_size, int) and doc_size > 0:
+            info["size_bytes"] = doc_size
         if mime:
             if mime.startswith("image/"):
                 info["media_type"] = "photo"
@@ -83,13 +110,12 @@ def _extract_media(message: Message) -> Optional[dict]:
                     info["voice"] = getattr(attr, "voice", False)
                     if getattr(attr, "voice", False):
                         info["media_type"] = "voice"
-                elif a_type == "DocumentAttributeFileName":
+                elif a_type in ("DocumentAttributeFilename", "DocumentAttributeFileName"):
                     info["original_name"] = getattr(attr, "file_name", None)
     else:
         info["media_type"] = "other"
-    info["file_id"] = str(getattr(media, "id", ""))
+    info.setdefault("file_id", "")
     return info
-
 
 def normalize_message(
     message: Message,
@@ -156,6 +182,7 @@ def normalize_message(
             "width": media_info.get("width"),
             "height": media_info.get("height"),
             "duration_sec": media_info.get("duration_sec"),
+            "size_bytes": media_info.get("size_bytes"),
         }
 
     return {"post": post, "media": media}
