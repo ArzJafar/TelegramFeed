@@ -27,7 +27,7 @@ Status values: `OPEN`, `IN_PROGRESS`, `FIXED`, `DEFERRED` (with reason), `BLOCKE
 | SEC-03 | Login/setup/Telegram verification endpoints have no brute-force rate limiting | `app/api/v1/auth.py`, `telegram.py` | High | FIXED |
 | SEC-04 | First-run setup has a check-then-create race allowing multiple admins | `auth.py:setup`, `auth_service.py:create_admin` | High | FIXED |
 | SEC-05 | Password change does not verify current password and does not invalidate existing sessions; session tokens stored in plaintext | `auth.py:update_me`, `user_service.py`, `models/user_session.py` | High | FIXED |
-| SEC-06 | Production mode permits placeholder `SECRET_KEY`, wildcard origins, insecure defaults; installers generate `ENVIRONMENT=development` | `core/config.py`, `docker-compose.yml`, `.env.example`, `setup.sh` | High | IN_PROGRESS |
+| SEC-06 | Production mode permits placeholder `SECRET_KEY`, wildcard origins, insecure defaults; installers generate `ENVIRONMENT=development` | `core/config.py`, `docker-compose.yml`, `.env.example`, `setup.sh` | High | FIXED |
 | SEC-07 | Media MIME allowlist is weak (`application/*` downloaded; only svg/html forced to attachment; HTML/SVG MIME sniff risks) | `api/v1/media.py`, `media_backfill_service.py`, `telegram/sync.py` | High | FIXED |
 | SEC-08 | Public preview silently retries direct without proxy, bypassing configured egress policy/privacy | `app/tgfeed/web_preview.py` | Medium | FIXED |
 | SEC-09 | Telegram login flow logs out an existing authorized session and shares the live SQLite session file with the worker; `is_authorized` checks connection state not user authorization | `services/telegram_service.py` | High | FIXED |
@@ -39,14 +39,14 @@ Status values: `OPEN`, `IN_PROGRESS`, `FIXED`, `DEFERRED` (with reason), `BLOCKE
 
 | ID | Finding | Evidence | Severity | Status |
 |----|---------|----------|----------|--------|
-| OPS-01 | Compose volume names in scripts assume `telegramfeed_media`; Compose default project prefix creates different names, so backup/restore can target missing volumes | `telegramfeed` volume_run/backup/restore, `docker-compose.yml` | Critical | OPEN |
-| OPS-02 | Restore archive lists `./db.dump` but validator requires `^db\.dump$`; backups cannot be restored | `telegramfeed` `cmd_backup`/`cmd_restore` | Critical | OPEN |
-| OPS-03 | Restore uses `compose cp ... telegramfeed-db:/...` (container name, not Compose service) | `telegramfeed` `cmd_restore` | Critical | OPEN |
-| OPS-04 | Restore failure leaves API/worker stopped with no automatic recovery path | `telegramfeed` `cmd_restore` | High | OPEN |
-| OPS-05 | Backups lack integrity checksums; media/session restore uses `rm -rf` without validating extracted directory shape | `telegramfeed` | Medium | OPEN |
-| OPS-06 | Backup partial failure could still restart services without a trap; archive permissions/symlink handling insufficient | `telegramfeed` | Medium | OPEN |
-| OPS-07 | `update` applies migrations without a pre-update database safety backup | `telegramfeed` `cmd_update` | Medium | OPEN |
-| OPS-08 | Unused/broken `volume_run` helper; docs describe outdated compose/backup behavior | `telegramfeed`, docs | Low | OPEN |
+| OPS-01 | Compose volume names in scripts assume `telegramfeed_media`; Compose default project prefix creates different names, so backup/restore can target missing volumes | `telegramfeed` volume_run/backup/restore, `docker-compose.yml` | Critical | FIXED |
+| OPS-02 | Restore archive lists `./db.dump` but validator requires `^db\.dump$`; backups cannot be restored | `telegramfeed` `cmd_backup`/`cmd_restore` | Critical | FIXED |
+| OPS-03 | Restore uses `compose cp ... telegramfeed-db:/...` (container name, not Compose service) | `telegramfeed` `cmd_restore` | Critical | FIXED |
+| OPS-04 | Restore failure leaves API/worker stopped with no automatic recovery path | `telegramfeed` `cmd_restore` | High | FIXED |
+| OPS-05 | Backups lack integrity checksums; media/session restore uses `rm -rf` without validating extracted directory shape | `telegramfeed` | Medium | FIXED |
+| OPS-06 | Backup partial failure could still restart services without a trap; archive permissions/symlink handling insufficient | `telegramfeed` | Medium | FIXED |
+| OPS-07 | `update` applies migrations without a pre-update database safety backup | `telegramfeed` `cmd_update` | Medium | FIXED |
+| OPS-08 | Unused/broken `volume_run` helper; docs describe outdated compose/backup behavior | `telegramfeed`, docs | Low | FIXED |
 
 ## Phase 3 — Telegram, Sync & Media Pipeline
 
