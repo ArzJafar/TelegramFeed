@@ -53,8 +53,10 @@ initialize it) before building. A missing submodule fails with a clear message.
 
 ### First-time setup (web interface, no terminal required)
 
-1. Open `http://localhost:8000` (port is `API_PORT` in `.env`, default `8000`).
-2. Create the administrator account (username + password, 8–128 chars).
+1. Open `http://localhost:8000` (port is `API_PORT` in `.env`, default `8000`). On a fresh
+   installation, the app redirects to the first-run setup wizard at `/setup`.
+2. Create the administrator account (username + password, 8–128 chars). If an administrator
+   already exists, `/setup` shows that setup is complete and links to sign in.
 3. Log in, open **Channels**, and add a public channel such as `@linuxor` or
    `https://t.me/linuxor`. No Telegram credentials are needed; the worker syncs it via tgfeed and
    downloads its photos locally.

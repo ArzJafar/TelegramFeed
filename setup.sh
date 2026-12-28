@@ -62,7 +62,7 @@ S_NO_ENV_NO_DATA=".env is missing but existing TelegramFeed data was detected."
 S_RECOVERY="Recovery: restore a valid .env from backup, or run: ./telegramfeed uninstall --purge"
 S_URL="Application URL: http://localhost:%s"
 S_WIZARD_URL="Telegram Setup Wizard: http://localhost:%s/telegram-setup"
-S_ADMIN="Create the administrator account: ./telegramfeed admin create  (or open the Setup Wizard after logging in)"
+S_ADMIN="First-time admin setup: http://localhost:%s/setup  (or run: ./telegramfeed admin create)"
 S_TG="Telegram setup (optional, private channels only): ./telegramfeed telegram setup  (API ID/Hash from https://my.telegram.org/apps)"
 S_MGMT="Manage: ./telegramfeed status | logs | backup | restore | doctor | update"
 S_BACKUP="Backup: ./telegramfeed backup"
@@ -510,7 +510,7 @@ print_summary() {
   printf "$S_URL\n" "${API_PORT:-$API_PORT_DEFAULT}"
   printf "$S_WIZARD_URL\n" "${API_PORT:-$API_PORT_DEFAULT}"
   echo
-  log "$S_ADMIN"
+  printf "$S_ADMIN\n" "${API_PORT:-$API_PORT_DEFAULT}"
   log "$S_TG"
   echo
   log "$S_MGMT"

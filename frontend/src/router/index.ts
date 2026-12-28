@@ -27,14 +27,24 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-  if (!auth.initialized) {
-    await auth.loadMe()
+  const pending: Promise<void>[] = []
+  if (!auth.initialized) pending.push(auth.loadMe())
+  if (!auth.setupStatusLoaded) pending.push(auth.loadSetupStatus())
+  if (pending.length) await Promise.all(pending)
+
+  // Fresh installation: every route leads to first-run administrator setup.
+  if (auth.setupRequired === true) {
+    return to.name === "setup" ? true : { name: "setup" }
   }
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     return { name: "login" }
   }
-  if (to.meta.guestOnly && auth.isAuthenticated) {
-    return { name: "feed" }
+  if (to.meta.guestOnly) {
+    if (auth.isAuthenticated) {
+      return { name: "feed" }
+    }
+    // Once an administrator exists, SetupView shows a short completion notice
+    // instead of the form. No redirect: the old setup URL stays informative.
   }
   return true
 })

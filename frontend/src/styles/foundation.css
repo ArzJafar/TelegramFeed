@@ -131,9 +131,8 @@
 .tf-dialog-content {
   position: fixed;
   z-index: 81;
-  inset-block-start: 50%;
-  inset-inline-start: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  margin: auto;
   width: min(92vw, 540px);
   max-height: min(86dvh, 720px);
   overflow-y: auto;

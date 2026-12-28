@@ -86,6 +86,14 @@ export default {
     closeDrawer: "بستن فهرست",
     scrollToTop: "بازگشت به بالا",
   },
+  mediaLightbox: {
+    title: "پیش‌نمایش رسانه",
+    previous: "تصویر قبلی",
+    next: "تصویر بعدی",
+    close: "بستن پیش‌نمایش",
+    unable: "نمایش رسانه ناموفق بود",
+    loading: "در حال بارگذاری…",
+  },
   style: {
     a: "اتاق مطالعه",
     b: "صفحهٔ اول",
@@ -365,6 +373,10 @@ export default {
     createAccount: "ساخت حساب",
     creating: "در حال ساخت…",
     setupFailed: "ساخت حساب ناموفق بود.",
+    setupAlreadyTitle: "راه‌اندازی کامل شده است",
+    setupAlreadySubtitle:
+      "حساب مدیر از قبل ساخته شده است. برای ادامه وارد شوید یا گذرواژه را بازنشانی کنید.",
+    goToLogin: "رفتن به صفحهٔ ورود",
     skipToForm: "پرش به فرم",
   },
   telegramSetup: {

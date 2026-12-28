@@ -64,12 +64,22 @@ async def client(tmp_path):
 async def test_full_flow(client):
     client, Session = client
 
+    # 0. First-run status says setup is required
+    r = await client.get("/api/v1/auth/status")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"setup_required": True}
+
     # 1. Setup admin
     r = await client.post(
         "/api/v1/auth/setup", json={"username": "admin", "password": "supersecret1"}
     )
     assert r.status_code == 201, r.text
     assert r.json()["user"]["username"] == "admin"
+
+    # 1b. First-run status now says setup is complete
+    r = await client.get("/api/v1/auth/status")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"setup_required": False}
 
     # 2. Setup again -> 403
     r = await client.post("/api/v1/auth/setup", json={"username": "x", "password": "yyyyyyyy"})

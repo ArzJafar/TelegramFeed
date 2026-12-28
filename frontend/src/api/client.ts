@@ -170,6 +170,7 @@ export const api = {
     request<{ user: User }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => request<{ detail: string }>("/auth/logout", { method: "POST" }),
   me: () => request<User>("/auth/me"),
+  authStatus: () => request<{ setup_required: boolean }>("/auth/status"),
 
   // Users
   updateMe: (payload: { email?: string | null; password?: string }) =>
