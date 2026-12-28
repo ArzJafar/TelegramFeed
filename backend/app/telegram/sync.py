@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from telethon import errors
 
 from app.core.config import get_settings
+from app.core.media_policy import is_downloadable_mime, normalize_mime
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.post import Post
@@ -30,8 +31,8 @@ from app.tgfeed.sync import reconcile_web_channels
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-# MIME types we are willing to store/download.
-ALLOWED_MIME_PREFIXES = ("image/", "video/", "audio/")
+# Backwards-compatible constant; actual policy comes from app.core.media_policy.
+ALLOWED_MIME_PREFIXES = ("image/", "video/", "audio/", "application/")
 
 
 class SyncService:
@@ -244,8 +245,8 @@ class SyncService:
         """
         if not settings.media_enabled or not data.get("media_type") or not data.get("file_id"):
             return
-        mime = data.get("mime_type") or ""
-        if not mime.startswith(ALLOWED_MIME_PREFIXES):
+        mime = normalize_mime(data.get("mime_type"))
+        if not is_downloadable_mime(mime):
             return
         media = await self.session.get(Media, post.media_file_id) if post.media_file_id else None
         if media is None:

@@ -6,7 +6,7 @@ Telegram synchronization and updates channel/sync-state records.
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +56,7 @@ async def sync_status(
                 last_sync_error=channel.last_sync_error,
                 synced_message_id=channel.synced_message_id,
                 avatar_url=channel.avatar_url,
+                source=channel.source or "mtproto",
             )
         )
     return SyncStatusResponse(channels=items)
@@ -63,8 +64,8 @@ async def sync_status(
 
 @router.get("/jobs", tags=["sync"])
 async def sync_jobs(
-    limit: int = 50,
-    status_filter: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=200),
+    status_filter: Optional[str] = Query(None, pattern=r"^(pending|running|ok|failed)$"),
     session: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):

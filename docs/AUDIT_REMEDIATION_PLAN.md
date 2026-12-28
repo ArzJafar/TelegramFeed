@@ -22,18 +22,18 @@ Status values: `OPEN`, `IN_PROGRESS`, `FIXED`, `DEFERRED` (with reason), `BLOCKE
 
 | ID | Finding | Evidence | Severity | Status |
 |----|---------|----------|----------|--------|
-| SEC-01 | SPA fallback path traversal: `FRONTEND_DIST / full_path` read arbitrary files | `backend/app/main.py` `spa_fallback` | Critical | OPEN |
-| SEC-02 | CSP quoted origins (`'{origin}'`) produce invalid `frame-ancestors`; unvalidated origin values allow CSP injection | `backend/app/main.py` `CSPMiddleware` | High | OPEN |
-| SEC-03 | Login/setup/Telegram verification endpoints have no brute-force rate limiting | `app/api/v1/auth.py`, `telegram.py` | High | OPEN |
-| SEC-04 | First-run setup has a check-then-create race allowing multiple admins | `auth.py:setup`, `auth_service.py:create_admin` | High | OPEN |
-| SEC-05 | Password change does not verify current password and does not invalidate existing sessions; session tokens stored in plaintext | `auth.py:update_me`, `user_service.py`, `models/user_session.py` | High | OPEN |
-| SEC-06 | Production mode permits placeholder `SECRET_KEY`, wildcard origins, insecure defaults; installers generate `ENVIRONMENT=development` | `core/config.py`, `docker-compose.yml`, `.env.example`, `setup.sh` | High | OPEN |
-| SEC-07 | Media MIME allowlist is weak (`application/*` downloaded; only svg/html forced to attachment; HTML/SVG MIME sniff risks) | `api/v1/media.py`, `media_backfill_service.py`, `telegram/sync.py` | High | OPEN |
-| SEC-08 | Public preview silently retries direct without proxy, bypassing configured egress policy/privacy | `app/tgfeed/web_preview.py` | Medium | OPEN |
-| SEC-09 | Telegram login flow logs out an existing authorized session and shares the live SQLite session file with the worker; `is_authorized` checks connection state not user authorization | `services/telegram_service.py` | High | OPEN |
-| SEC-10 | Error messages from Telegram auth include raw external exception text; CORS production defaults include localhost origins | `telegram_service.py`, `main.py` | Medium | OPEN |
-| SEC-11 | Unvalidated `sort`, date/query params; list limits unbounded on jobs/backfill endpoints | `api/v1/feed.py`, `search.py`, `sync.py`, `media.py` | Medium | OPEN |
-| SEC-12 | Category delete reassigns channels to hardcoded category id `1`; PATCH silently ignores explicit nulls; category counts are always 0 | `api/v1/categories.py`, `category_service.py`, schemas | High | OPEN |
+| SEC-01 | SPA fallback path traversal: `FRONTEND_DIST / full_path` read arbitrary files | `backend/app/main.py` `spa_fallback` | Critical | FIXED |
+| SEC-02 | CSP quoted origins (`'{origin}'`) produce invalid `frame-ancestors`; unvalidated origin values allow CSP injection | `backend/app/main.py` `CSPMiddleware` | High | FIXED |
+| SEC-03 | Login/setup/Telegram verification endpoints have no brute-force rate limiting | `app/api/v1/auth.py`, `telegram.py` | High | FIXED |
+| SEC-04 | First-run setup has a check-then-create race allowing multiple admins | `auth.py:setup`, `auth_service.py:create_admin` | High | FIXED |
+| SEC-05 | Password change does not verify current password and does not invalidate existing sessions; session tokens stored in plaintext | `auth.py:update_me`, `user_service.py`, `models/user_session.py` | High | FIXED |
+| SEC-06 | Production mode permits placeholder `SECRET_KEY`, wildcard origins, insecure defaults; installers generate `ENVIRONMENT=development` | `core/config.py`, `docker-compose.yml`, `.env.example`, `setup.sh` | High | IN_PROGRESS |
+| SEC-07 | Media MIME allowlist is weak (`application/*` downloaded; only svg/html forced to attachment; HTML/SVG MIME sniff risks) | `api/v1/media.py`, `media_backfill_service.py`, `telegram/sync.py` | High | FIXED |
+| SEC-08 | Public preview silently retries direct without proxy, bypassing configured egress policy/privacy | `app/tgfeed/web_preview.py` | Medium | FIXED |
+| SEC-09 | Telegram login flow logs out an existing authorized session and shares the live SQLite session file with the worker; `is_authorized` checks connection state not user authorization | `services/telegram_service.py` | High | FIXED |
+| SEC-10 | Error messages from Telegram auth include raw external exception text; CORS production defaults include localhost origins | `telegram_service.py`, `main.py` | Medium | FIXED |
+| SEC-11 | Unvalidated `sort`, date/query params; list limits unbounded on jobs/backfill endpoints | `api/v1/feed.py`, `search.py`, `sync.py`, `media.py` | Medium | FIXED |
+| SEC-12 | Category delete reassigns channels to hardcoded category id `1`; PATCH silently ignores explicit nulls; category counts are always 0 | `api/v1/categories.py`, `category_service.py`, schemas | High | FIXED |
 
 ## Phase 2 — Backup, Restore, Installer & Ops Scripts
 

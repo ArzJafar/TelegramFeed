@@ -3,9 +3,10 @@
 from datetime import datetime
 from typing import Optional, Tuple
 
-from sqlalchemy import desc, func, or_, select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.query import resolve_sort_order
 from app.models.bookmark import Bookmark
 from app.models.category import Category
 from app.models.channel import Channel
@@ -35,7 +36,10 @@ class SearchService:
         sort: str = "-sent_at",
     ) -> Tuple[list, int, int]:
         norm_q = normalize_query(q)
-        like_pattern = f"%{norm_q}%"
+        if not norm_q:
+            return [], 0, 0
+        escaped = norm_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_pattern = f"%{escaped}%"
 
         query = (
             select(Post)
@@ -55,9 +59,9 @@ class SearchService:
         # Search on normalized content OR original content OR channel title
         query = query.where(
             or_(
-                Post.content_norm.ilike(like_pattern),
-                Post.content.ilike(like_pattern),
-                Channel.title.ilike(like_pattern),
+                Post.content_norm.ilike(like_pattern, escape="\\"),
+                Post.content.ilike(like_pattern, escape="\\"),
+                Channel.title.ilike(like_pattern, escape="\\"),
             )
         )
 
@@ -71,8 +75,9 @@ class SearchService:
             else:
                 query = query.where(tuple_(Post.channel_id, Post.message_id).not_in(subq))
 
-        order_col = desc(Post.sent_at) if sort == "-sent_at" else Post.sent_at
-        query = query.order_by(order_col, Post.channel_id, Post.message_id)
+        query = query.order_by(
+            resolve_sort_order(sort), Post.channel_id, Post.message_id
+        )
 
         count_query = select(func.count()).select_from(query.subquery())
         total = (await self.session.execute(count_query)).scalar_one()

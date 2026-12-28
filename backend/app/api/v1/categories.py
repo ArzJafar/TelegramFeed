@@ -49,6 +49,10 @@ async def update_category(
 ):
     service = CategoryService(session)
     fields = payload.model_dump(exclude_unset=True)
+    if "slug" in fields:
+        existing = await service.get_by_slug(fields["slug"])
+        if existing is not None and existing.id != category_id:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Slug already exists")
     category = await service.update_category(category_id, **fields)
     if not category:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
@@ -62,7 +66,7 @@ async def delete_category(
     current_user=Depends(require_admin),
 ):
     service = CategoryService(session)
-    ok = await service.delete_category(category_id, default_category_id=1)
+    ok = await service.delete_category(category_id)
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
     return

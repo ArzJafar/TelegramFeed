@@ -179,10 +179,10 @@ async def fetch_channel_preview_videos(
 ) -> dict[int, list[ParsedVideo]]:
     """Fetch t.me's public preview page and extract video metadata by message ID.
 
-    The public t.me page is reached best-effort. The first attempt honours the
-    configured ``HTTPS_PROXY`` (worker/compose proxy). If that fails (e.g. the
-    proxy blocks public t.me while a direct route is available) it retries once
-    without a proxy so video enrichment is not silently lost for every post.
+    The public t.me page is reached best-effort. Requests always honour the
+    configured proxy environment (``HTTPS_PROXY`` / ``HTTP_PROXY``). There is no
+    silent direct-route fallback: if egress policy blocks the route, the caller
+    must configure the proxy or explicitly accept direct access.
     """
     canonical = (username or "").strip().lower()
     if not _USERNAME_RE.fullmatch(canonical):
@@ -190,12 +190,12 @@ async def fetch_channel_preview_videos(
 
     url = f"{PREVIEW_BASE_URL}/s/{canonical}"
 
-    async def _fetch(trust_env: bool) -> bytes:
+    async def _fetch() -> bytes:
         own = client is None
         c = client or httpx.AsyncClient(
             follow_redirects=False,
             timeout=httpx.Timeout(timeout),
-            trust_env=trust_env,
+            trust_env=True,
         )
         try:
             async with c.stream(
@@ -243,17 +243,5 @@ async def fetch_channel_preview_videos(
                 await c.aclose()
         return b"".join(chunks)
 
-    last_error: Optional[Exception] = None
-    for trust_env in (True, False):
-        try:
-            body = await _fetch(trust_env)
-            return parse_preview_videos(body.decode("utf-8", errors="replace"))
-        except TgfeedError as exc:
-            # Only network-unreachable failures are fixed by dropping the proxy.
-            # Bad HTTP status / content type / size limit are retried verbatim.
-            if not isinstance(exc.__cause__, httpx.HTTPError):
-                raise
-            last_error = exc
-            continue
-
-    raise TgfeedError(f"t.me preview is unavailable: {last_error}") from last_error
+    body = await _fetch()
+    return parse_preview_videos(body.decode("utf-8", errors="replace"))

@@ -4,7 +4,7 @@ import logging
 import mimetypes
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.media_policy import safe_disposition
 from app.models.media import Media
 from app.models.sync_job import SyncJob
 from app.schemas.media import MediaDTO
@@ -21,9 +22,10 @@ from app.services.sync_service import SyncService
 router = APIRouter(prefix="/media", tags=["media"])
 logger = logging.getLogger("telegramfeed.media")
 
-# MIME types that must never be rendered inline in the browser (execution risk).
-# They are served as a download attachment so they cannot execute in-page.
-DANGEROUS_INLINE_MIMES = {"image/svg+xml", "text/html"}
+
+def _safe_disposition(mime_type: str | None) -> tuple[str, str]:
+    """Backwards-compatible wrapper around the shared media policy."""
+    return safe_disposition(mime_type)
 
 
 def _resolve_safe_path(root: Path, relative: str) -> Path:
@@ -67,16 +69,19 @@ async def get_media(
             detail="Media exceeds size limit",
         )
 
-    mime = media.mime_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    # Serve dangerous types as a download attachment so they cannot execute
-    # in the browser (HTML/SVG execution risk).
-    disposition = "attachment" if mime in DANGEROUS_INLINE_MIMES else "inline"
-    return FileResponse(
+    stored_mime = media.mime_type or mimetypes.guess_type(path.name)[0]
+    mime, disposition = _safe_disposition(stored_mime)
+    filename = (media.original_name or path.name).replace("\r", "").replace("\n", "")
+    response = FileResponse(
         path=path,
         media_type=mime,
         content_disposition_type=disposition,
-        filename=media.original_name or path.name,
+        filename=filename,
     )
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    # Defense in depth for anything the browser might still try to render.
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
 
 
 @router.get("/{file_id}/meta", response_model=MediaDTO, tags=["media"])
@@ -158,7 +163,7 @@ async def media_backfill_status(
 
 @router.get("/backfill/jobs", tags=["media"])
 async def media_backfill_jobs(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=200),
     session: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):

@@ -3,9 +3,10 @@
 from datetime import datetime
 from typing import Optional, Tuple
 
-from sqlalchemy import desc, func, select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.query import resolve_sort_order
 from app.models.bookmark import Bookmark
 from app.models.category import Category
 from app.models.channel import Channel
@@ -69,17 +70,17 @@ class FeedService:
             else:
                 query = query.where(tuple_(Post.channel_id, Post.message_id).not_in(subq))
 
-        # Search (simple ILIKE on content; FTS handled in search service)
+        # Search (simple ILIKE on content; wildcard characters are escaped)
         if search:
-            query = query.where(Post.content.ilike(f"%{search}%"))
+            escaped = (
+                search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            query = query.where(Post.content.ilike(f"%{escaped}%", escape="\\"))
 
-        # Sorting
-        order_col = Post.sent_at
-        if sort.startswith("-"):
-            order_col = desc(getattr(Post, sort.lstrip("-"), Post.sent_at))
-        else:
-            order_col = getattr(Post, sort, Post.sent_at)
-        query = query.order_by(order_col, Post.channel_id, Post.message_id)
+        # Sorting (allowlisted columns only)
+        query = query.order_by(
+            resolve_sort_order(sort), Post.channel_id, Post.message_id
+        )
 
         # Count
         count_query = select(func.count()).select_from(query.subquery())
