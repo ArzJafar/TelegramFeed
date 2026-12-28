@@ -17,28 +17,28 @@
 .tf-room *::after {
   box-sizing: border-box;
 }
-.tf-room button {
+:where(.tf-room) button {
   font: inherit;
   color: inherit;
   background: none;
   border: 0;
   cursor: pointer;
 }
-.tf-room a {
+:where(.tf-room) a {
   color: inherit;
 }
-.tf-room img {
+:where(.tf-room) img {
   display: block;
   max-width: 100%;
 }
-.tf-room svg {
+:where(.tf-room) svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.tf-room kbd {
+:where(.tf-room) kbd {
   font-family: var(--font-ui);
   font-size: 10.5px;
   line-height: 1.6;
@@ -55,7 +55,7 @@
 }
 
 /* Reset legacy .search rules inside the reading room */
-.tf-room .search {
+:where(.tf-room) .search {
   box-shadow: none;
   flex: none;
 }
@@ -311,14 +311,6 @@
   font-weight: 600;
   text-decoration-color: var(--accent-line);
 }
-.room-text-btn.tiny {
-  min-height: 24px;
-  font-size: 11.5px;
-  text-decoration: none;
-}
-.room-text-btn.tiny:hover {
-  text-decoration: underline;
-}
 .room-text-btn[disabled] {
   opacity: 0.45;
   cursor: default;
@@ -326,33 +318,52 @@
 }
 .room-side-foot {
   border-top: 1px solid var(--line);
-  padding: 10px 16px 14px;
+  padding: 10px 12px 14px;
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+.room-foot-links,
+.room-foot-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
-.room-foot-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-}
+.room-foot-link,
 .room-theme-row {
-  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
   align-items: center;
   gap: 7px;
-  align-self: flex-start;
-  min-height: 32px;
-  padding: 0;
+  padding: 0 8px;
+  border-radius: 6px;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: start;
+  text-decoration: none;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
 }
+.room-foot-link:hover,
 .room-theme-row:hover {
+  background: var(--surface);
   color: var(--ink);
 }
+.room-foot-link svg,
 .room-theme-row svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
+  flex: none;
   color: var(--muted);
+}
+.room-foot-link span,
+.room-theme-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .room-scrim {
   position: fixed;
@@ -474,7 +485,7 @@
   background: var(--surface);
   color: var(--accent-ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 25, 24, 0.08);
+  box-shadow: var(--shadow-thin);
 }
 .room-tl-scroll {
   flex: 1;
@@ -1055,6 +1066,7 @@
     min-height: 44px;
     height: 44px;
   }
+  .room-foot-link,
   .room-theme-row {
     min-height: 44px;
   }

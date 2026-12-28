@@ -2,6 +2,7 @@
 import { computed, ref } from "vue"
 import { useI18n } from "vue-i18n"
 import MediaRecoveryStatus from "@/components/MediaRecoveryStatus.vue"
+import ShortcutHints from "@/components/ShortcutHints.vue"
 import { useToast } from "@/composables/useToast"
 import { useFeedStore } from "@/stores/feed"
 import { useUiStore } from "@/stores/ui"
@@ -92,7 +93,7 @@ async function markPage() {
 
     <section class="sh-card">
       <h2 class="sh-card-title">{{ t("feed.shortcuts") }}</h2>
-      <p class="sh-card-note sh-shortcuts-text">{{ t("feed.shortcutsBody") }}</p>
+      <ShortcutHints class="sh-shortcuts-text" />
     </section>
 
     <section class="sh-card">

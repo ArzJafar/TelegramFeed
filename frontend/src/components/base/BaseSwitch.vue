@@ -52,9 +52,10 @@ function onUpdate(value: unknown) {
   color: var(--ink-2);
 }
 .tf-switch-root {
-  width: 40px;
-  height: 23px;
-  padding: 2px;
+  width: 48px;
+  height: 32px;
+  flex: none;
+  padding: 4px;
   border: 0;
   border-radius: 999px;
   background: var(--line-strong);
@@ -70,18 +71,26 @@ function onUpdate(value: unknown) {
 }
 .tf-switch-thumb {
   display: block;
-  width: 19px;
-  height: 19px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--shadow-thin);
   transition: transform 140ms var(--ease);
   transform: translateX(0);
 }
 [dir="rtl"] .tf-switch-thumb[data-state="checked"] {
-  transform: translateX(-17px);
+  transform: translateX(-16px);
 }
 [dir="ltr"] .tf-switch-thumb[data-state="checked"] {
-  transform: translateX(17px);
+  transform: translateX(16px);
+}
+.tf-switch-row {
+  min-height: 36px;
+}
+@media (max-width: 640px) {
+  .tf-switch-row {
+    min-height: 44px;
+  }
 }
 </style>

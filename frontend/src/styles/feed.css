@@ -397,12 +397,13 @@
   color: var(--ink);
 }
 .tf-more-keys {
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
-  font-size: 11px;
-  line-height: 2;
   color: var(--muted);
+}
+.tf-more-keys .tf-keys {
+  margin: 0;
 }
 
 /* ----- Appearance controls ----- */

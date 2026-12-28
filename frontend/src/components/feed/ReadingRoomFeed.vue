@@ -427,30 +427,44 @@ function viewActive(view: FeedViewMode): boolean {
 
       <div class="room-side-foot">
         <div class="room-foot-links">
-          <RouterLink :to="{ name: 'channels' }" class="room-text-btn tiny">{{ t("nav.channels") }}</RouterLink>
-          <RouterLink :to="{ name: 'categories' }" class="room-text-btn tiny">{{ t("nav.categories") }}</RouterLink>
-          <RouterLink :to="{ name: 'sync' }" class="room-text-btn tiny">{{ t("nav.sync") }}</RouterLink>
-          <RouterLink :to="{ name: 'settings' }" class="room-text-btn tiny">{{ t("nav.settings") }}</RouterLink>
+          <RouterLink :to="{ name: 'channels' }" class="room-foot-link">
+            <Icon name="channels" :size="16" />
+            <span>{{ t("nav.channels") }}</span>
+          </RouterLink>
+          <RouterLink :to="{ name: 'categories' }" class="room-foot-link">
+            <Icon name="folder" :size="16" />
+            <span>{{ t("nav.categories") }}</span>
+          </RouterLink>
+          <RouterLink :to="{ name: 'sync' }" class="room-foot-link">
+            <Icon name="sync" :size="16" />
+            <span>{{ t("nav.sync") }}</span>
+          </RouterLink>
+          <RouterLink :to="{ name: 'settings' }" class="room-foot-link">
+            <Icon name="settings" :size="16" />
+            <span>{{ t("nav.settings") }}</span>
+          </RouterLink>
         </div>
-        <button type="button" class="room-theme-row" @click="emit('appearance')">
-          <Icon name="settings" :size="17" />
-          <span>{{ t("common.appearance") }}</span>
-        </button>
-        <button
-          type="button"
-          class="room-theme-row"
-          :aria-label="themeActionLabel"
-          @click="ui.toggleTheme()"
-        >
-          <svg class="ico-sun" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8" />
-          </svg>
-          <svg class="ico-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-            <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
-          </svg>
-          <span>{{ ui.resolvedTheme === "dark" ? t("common.light") : t("common.dark") }}</span>
-        </button>
+        <div class="room-foot-actions">
+          <button type="button" class="room-theme-row" @click="emit('appearance')">
+            <Icon name="settings" :size="16" />
+            <span>{{ t("common.appearance") }}</span>
+          </button>
+          <button
+            type="button"
+            class="room-theme-row"
+            :aria-label="themeActionLabel"
+            @click="ui.toggleTheme()"
+          >
+            <svg class="ico-sun" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8" />
+            </svg>
+            <svg class="ico-moon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
+            </svg>
+            <span>{{ ui.resolvedTheme === "dark" ? t("common.light") : t("common.dark") }}</span>
+          </button>
+        </div>
       </div>
     </aside>
 

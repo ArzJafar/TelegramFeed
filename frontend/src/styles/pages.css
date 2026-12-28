@@ -137,6 +137,9 @@
   line-height: 1.85;
 }
 .pg-link {
+  display: inline-block;
+  padding: 7px 2px;
+  margin: -7px -2px;
   color: var(--accent-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -263,8 +266,12 @@
   border-color: var(--line-strong);
   color: var(--ink);
 }
-.pg-btn:disabled {
-  opacity: 0.5;
+.pg-btn:disabled,
+.pg-btn:disabled:hover {
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
+  opacity: 1;
   cursor: not-allowed;
 }
 .pg-btn svg {
@@ -300,6 +307,14 @@
   border-color: var(--danger);
   background: var(--danger-wash);
   color: var(--danger);
+}
+.pg-btn-primary:disabled,
+.pg-btn-primary:disabled:hover,
+.pg-btn-danger:disabled,
+.pg-btn-danger:disabled:hover {
+  border-color: var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
 }
 .pg-btn-sm {
   min-height: 33px;

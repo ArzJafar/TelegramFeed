@@ -6,6 +6,7 @@ import Icon from "@/components/Icon.vue"
 import { useToast } from "@/composables/useToast"
 import { useUiStore } from "@/stores/ui"
 import { formatJalaliDate, formatNumber, formatTime } from "@/utils/format"
+import { syncModeKey, syncStatusKey } from "@/utils/syncLabels"
 
 const { t } = useI18n()
 const ui = useUiStore()
@@ -31,7 +32,19 @@ function statusVariant(status: string | null) {
   if (!status) return "muted"
   if (status === "ok") return "ok"
   if (status === "rate_limited") return "warn"
+  if (status === "pending" || status === "running") return "muted"
   return "err"
+}
+
+function statusLabel(status: string | null) {
+  const key = syncStatusKey(status)
+  if (key) return t(key)
+  return status || t("common.never")
+}
+
+function modeLabel(mode: string) {
+  const key = syncModeKey(mode)
+  return key ? t(key) : mode
 }
 
 function sourceLabel(ch: Channel) {
@@ -112,11 +125,11 @@ onMounted(load)
               <div class="pg-row-title">
                 <span dir="auto">{{ ch.title }}</span>
                 <span class="pg-badge" :class="`is-${statusVariant(ch.last_sync_status)}`">
-                  {{ ch.last_sync_status || t("common.never") }}
+                  {{ statusLabel(ch.last_sync_status) }}
                 </span>
               </div>
               <div class="pg-row-meta">
-                <span>{{ t("sync.statusLabel", { status: ch.last_sync_status || t("common.never") }) }}</span>
+                <span>{{ t("sync.statusLabel", { status: statusLabel(ch.last_sync_status) }) }}</span>
                 <span v-if="ch.last_sync_at">· {{ t("sync.lastSuccess", { date: formatStamp(ch.last_sync_at) }) }}</span>
                 <span v-if="sourceLabel(ch)">· {{ t("sync.sourceLabel", { source: sourceLabel(ch) }) }}</span>
               </div>
@@ -139,7 +152,7 @@ onMounted(load)
                 {{
                   t("sync.jobMeta", {
                     id: formatNumber(job.id, ui.locale),
-                    mode: job.mode,
+                    mode: modeLabel(job.mode),
                     channel:
                       job.channel_id != null
                         ? formatNumber(job.channel_id, ui.locale)
@@ -150,7 +163,9 @@ onMounted(load)
               <span class="pg-job-time">{{ formatStamp(job.created_at) }}</span>
               <p v-if="job.error" class="pg-inline-error" role="alert">{{ job.error }}</p>
             </div>
-            <span class="pg-badge" :class="`is-${statusVariant(job.status)}`">{{ job.status }}</span>
+            <span class="pg-badge" :class="`is-${statusVariant(job.status)}`">
+              {{ statusLabel(job.status) }}
+            </span>
           </li>
         </ul>
       </section>
