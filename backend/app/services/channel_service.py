@@ -2,13 +2,24 @@
 
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.category import Category
 from app.models.channel import Channel
+from app.models.media import Media
+from app.models.media_backfill_job import MediaBackfillJob
+from app.models.sync_job import SyncJob
 
 _UNSET = object()
+_UPDATABLE_FIELDS = {
+    "title",
+    "category_id",
+    "description",
+    "is_enabled",
+    "sync_auto",
+    "sync_history_limit",
+}
 
 
 class ChannelService:
@@ -60,7 +71,9 @@ class ChannelService:
         if not channel:
             return None
         for key, value in fields.items():
-            if hasattr(channel, key) and value is not None:
+            if key in _UPDATABLE_FIELDS:
+                # Explicit nulls are honored for nullable fields (category_id,
+                # description); schemas reject nulls for required columns.
                 setattr(channel, key, value)
         await self.session.commit()
         await self.session.refresh(channel)
@@ -70,6 +83,19 @@ class ChannelService:
         channel = await self.get_channel(channel_id)
         if not channel:
             return False
+        # Keep historical media metadata/files and sync-job history, but
+        # detach them from the deleted channel (DB FKs are SET NULL); remove
+        # backfill jobs (DB FK CASCADE). Perform these explicitly so behavior
+        # is identical on SQLite tests where FK enforcement may be disabled.
+        await self.session.execute(
+            update(Media).where(Media.channel_id == channel_id).values(channel_id=None)
+        )
+        await self.session.execute(
+            update(SyncJob).where(SyncJob.channel_id == channel_id).values(channel_id=None)
+        )
+        await self.session.execute(
+            delete(MediaBackfillJob).where(MediaBackfillJob.channel_id == channel_id)
+        )
         await self.session.delete(channel)
         await self.session.commit()
         return True
@@ -97,8 +123,11 @@ class ChannelService:
         await self.session.execute(update(Channel).where(Channel.id == channel_id).values(**values))
         await self.session.commit()
 
+    async def category_exists(self, category_id: int) -> bool:
+        result = await self.session.execute(select(Category.id).where(Category.id == category_id))
+        return result.scalar_one_or_none() is not None
+
     async def ensure_category(self, category_id: Optional[int]) -> Optional[int]:
         if category_id is None:
             return None
-        result = await self.session.execute(select(Category).where(Category.id == category_id))
-        return category_id if result.scalar_one_or_none() else None
+        return category_id if await self.category_exists(category_id) else None

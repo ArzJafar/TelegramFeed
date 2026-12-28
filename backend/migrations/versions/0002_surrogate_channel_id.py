@@ -166,6 +166,17 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Reverse the surrogate swap. Requires every channel to have a telegram_id."""
     conn = op.get_bind()
+    # Never silently drop rows that cannot be mapped back to the legacy
+    # Telegram-id primary key (e.g. pending/web channels with telegram_id NULL).
+    unmappable = conn.execute(
+        sa.text("SELECT count(*) FROM channels WHERE telegram_id IS NULL")
+    ).scalar_one()
+    if unmappable:
+        raise RuntimeError(
+            f"Cannot downgrade migration 0002: {unmappable} channel row(s) have "
+            "telegram_id NULL and cannot be mapped back to the legacy primary key. "
+            "Resolve or remove those channels explicitly before downgrading."
+        )
     _drop_child_fks(conn)
 
     op.create_table(

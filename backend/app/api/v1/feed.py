@@ -1,5 +1,6 @@
 """Feed endpoints."""
 
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.db import get_db
+from app.core.query import SORT_QUERY_PATTERN
 from app.schemas.feed import FeedResponse
 from app.services.feed_service import FeedService
 
@@ -19,12 +21,12 @@ async def get_feed(
     page_size: int = Query(50, ge=1, le=200),
     channel_id: Optional[int] = Query(None),
     category_id: Optional[int] = Query(None),
-    start_date: Optional[str] = Query(None),
-    end_date: Optional[str] = Query(None),
+    start_date: Optional[datetime] = Query(None),
+    end_date: Optional[datetime] = Query(None),
     is_read: Optional[bool] = Query(None),
     bookmarked: Optional[bool] = Query(None),
-    search: Optional[str] = Query(None),
-    sort: str = Query("-sent_at"),
+    search: Optional[str] = Query(None, max_length=500),
+    sort: str = Query("-sent_at", pattern=SORT_QUERY_PATTERN),
     session: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):

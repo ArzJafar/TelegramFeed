@@ -2,9 +2,46 @@
 
 from functools import lru_cache
 from typing import Optional
+from urllib.parse import urlparse
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_SECRET_KEYS = {
+    "",
+    "change-me-with-at-least-64-random-characters",
+    "change_me_with_64_or_more_random_characters",
+    "change_me_in_production",
+    "changeme",
+}
+_SAMESITE_VALUES = {"lax": "Lax", "strict": "Strict", "none": "None"}
+
+
+def _normalize_origin(raw: str) -> str:
+    origin = raw.strip()
+    if not origin:
+        return ""
+    if "*" in origin:
+        raise ValueError("Wildcard origins are not allowed")
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Invalid origin: {origin!r}")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError(f"Invalid origin (credentials/query/fragment not allowed): {origin!r}")
+    if parsed.path not in ("", "/"):
+        raise ValueError(f"Invalid origin (path not allowed): {origin!r}")
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def parse_origins(raw: str) -> list[str]:
+    if not raw:
+        return []
+    origins: list[str] = []
+    for part in raw.split(","):
+        normalized = _normalize_origin(part)
+        if normalized and normalized not in origins:
+            origins.append(normalized)
+    return origins
 
 
 class Settings(BaseSettings):
@@ -22,8 +59,13 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     secret_key: str = "change-me-with-at-least-64-random-characters"
     session_cookie_name: str = "telegramfeed_session"
-    session_cookie_samesite: str = "Lax"  # Lax | None
+    session_cookie_samesite: str = "Lax"  # Lax | Strict | None
+    session_cookie_secure: Optional[bool] = None
     session_ttl_seconds: int = 60 * 60 * 24 * 7  # 7 days
+
+    # Auth rate limiting
+    auth_rate_limit_attempts: int = 10
+    auth_rate_limit_window_seconds: int = 300
 
     # Database
     database_url: str = "postgresql+asyncpg://telegramfeed:telegramfeed@localhost:5432/telegramfeed"
@@ -61,18 +103,32 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        if not self.cors_origins:
-            return []
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return parse_origins(self.cors_origins)
 
     @property
     def trusted_embed_origins_list(self) -> list[str]:
-        if not self.trusted_embed_origins:
-            return []
-        return [o.strip() for o in self.trusted_embed_origins.split(",") if o.strip()]
+        return parse_origins(self.trusted_embed_origins)
+
+    @property
+    def cookie_secure(self) -> bool:
+        if self.session_cookie_secure is not None:
+            return bool(self.session_cookie_secure)
+        return self.environment.lower() == "production" or (
+            self.session_cookie_samesite.lower() == "none"
+        )
 
     @model_validator(mode="after")
-    def _validate_media_settings(self) -> "Settings":
+    def _validate_settings(self) -> "Settings":
+        environment = (self.environment or "").strip().lower()
+        if environment not in ("development", "production", "test"):
+            raise ValueError("ENVIRONMENT must be one of: development, production, test")
+        self.environment = environment
+
+        samesite = (self.session_cookie_samesite or "").strip().lower()
+        if samesite not in _SAMESITE_VALUES:
+            raise ValueError("SESSION_COOKIE_SAMESITE must be one of: Lax, Strict, None")
+        self.session_cookie_samesite = _SAMESITE_VALUES[samesite]
+
         if self.media_max_size_mb <= 0:
             raise ValueError("MEDIA_MAX_SIZE_MB must be greater than 0")
         if self.media_download_concurrency < 1:
@@ -89,6 +145,25 @@ class Settings(BaseSettings):
             raise ValueError("MEDIA_BACKFILL_DISCOVERY_INTERVAL_SECONDS must be at least 60")
         if not self.media_root:
             raise ValueError("MEDIA_ROOT must not be empty")
+        if self.session_ttl_seconds < 60:
+            raise ValueError("SESSION_TTL_SECONDS must be at least 60")
+        if self.auth_rate_limit_attempts < 1:
+            raise ValueError("AUTH_RATE_LIMIT_ATTEMPTS must be at least 1")
+        if self.auth_rate_limit_window_seconds < 1:
+            raise ValueError("AUTH_RATE_LIMIT_WINDOW_SECONDS must be at least 1")
+
+        # Validate origin lists regardless of environment.
+        _ = self.trusted_embed_origins_list
+        _ = self.cors_origins_list
+
+        if self.environment == "production":
+            secret = (self.secret_key or "").strip()
+            if secret in _INSECURE_SECRET_KEYS or len(secret) < 32:
+                raise ValueError(
+                    "SECRET_KEY must be set to at least 32 random characters in production"
+                )
+            if self.session_cookie_secure is False:
+                raise ValueError("SESSION_COOKIE_SECURE cannot be disabled in production")
         return self
 
 

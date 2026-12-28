@@ -3,9 +3,10 @@
 from datetime import datetime
 from typing import Optional, Tuple
 
-from sqlalchemy import desc, func, or_, select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.query import resolve_sort_order
 from app.models.bookmark import Bookmark
 from app.models.category import Category
 from app.models.channel import Channel
@@ -35,7 +36,10 @@ class SearchService:
         sort: str = "-sent_at",
     ) -> Tuple[list, int, int]:
         norm_q = normalize_query(q)
-        like_pattern = f"%{norm_q}%"
+        if not norm_q:
+            return [], 0, 0
+        escaped = norm_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_pattern = f"%{escaped}%"
 
         query = (
             select(Post)
@@ -55,9 +59,9 @@ class SearchService:
         # Search on normalized content OR original content OR channel title
         query = query.where(
             or_(
-                Post.content_norm.ilike(like_pattern),
-                Post.content.ilike(like_pattern),
-                Channel.title.ilike(like_pattern),
+                Post.content_norm.ilike(like_pattern, escape="\\"),
+                Post.content.ilike(like_pattern, escape="\\"),
+                Channel.title.ilike(like_pattern, escape="\\"),
             )
         )
 
@@ -71,8 +75,7 @@ class SearchService:
             else:
                 query = query.where(tuple_(Post.channel_id, Post.message_id).not_in(subq))
 
-        order_col = desc(Post.sent_at) if sort == "-sent_at" else Post.sent_at
-        query = query.order_by(order_col, Post.channel_id, Post.message_id)
+        query = query.order_by(resolve_sort_order(sort), Post.channel_id, Post.message_id)
 
         count_query = select(func.count()).select_from(query.subquery())
         total = (await self.session.execute(count_query)).scalar_one()
@@ -84,23 +87,30 @@ class SearchService:
         posts = result.scalars().all()
 
         channel_ids = {p.channel_id for p in posts}
-        channels_result = await self.session.execute(
-            select(Channel).where(Channel.id.in_(channel_ids))
-        )
-        channels = {c.id: c for c in channels_result.scalars().all()}
+        post_keys = [(p.channel_id, p.message_id) for p in posts]
+        channels = {}
+        if channel_ids:
+            channels_result = await self.session.execute(
+                select(Channel).where(Channel.id.in_(channel_ids))
+            )
+            channels = {c.id: c for c in channels_result.scalars().all()}
 
         category_ids = {ch.category_id for ch in channels.values() if ch and ch.category_id}
-        categories_result = await self.session.execute(
-            select(Category).where(Category.id.in_(category_ids))
-        )
-        category_names = {c.id: c.name for c in categories_result.scalars().all()}
+        category_names = {}
+        if category_ids:
+            categories_result = await self.session.execute(
+                select(Category).where(Category.id.in_(category_ids))
+            )
+            category_names = {c.id: c.name for c in categories_result.scalars().all()}
 
+        # Only load relations for the exact posts on this page (not every post
+        # in the channels shown) to avoid unbounded query amplification.
         media_file_ids = {p.media_file_id for p in posts if p.media_file_id}
         post_media_map: dict[tuple[int, int], list[int]] = {}
-        if channel_ids:
+        if post_keys:
             pm_result = await self.session.execute(
                 select(PostMedia)
-                .where(PostMedia.channel_id.in_(channel_ids))
+                .where(tuple_(PostMedia.channel_id, PostMedia.message_id).in_(post_keys))
                 .order_by(PostMedia.channel_id, PostMedia.message_id, PostMedia.position.asc())
             )
             for link in pm_result.scalars().all():
@@ -117,18 +127,29 @@ class SearchService:
             )
             media_map = {m.id: m for m in media_result.scalars().all()}
 
-        read_result = await self.session.execute(
-            select(ReadingState.channel_id, ReadingState.message_id, ReadingState.is_read).where(
-                ReadingState.user_id == self.user_id,
-                ReadingState.channel_id.in_(channel_ids),
+        read_map = {}
+        if post_keys:
+            read_result = await self.session.execute(
+                select(
+                    ReadingState.channel_id,
+                    ReadingState.message_id,
+                    ReadingState.is_read,
+                ).where(
+                    ReadingState.user_id == self.user_id,
+                    tuple_(ReadingState.channel_id, ReadingState.message_id).in_(post_keys),
+                )
             )
-        )
-        read_map = {(r.channel_id, r.message_id): r.is_read for r in read_result.all()}
+            read_map = {(r.channel_id, r.message_id): r.is_read for r in read_result.all()}
 
-        bm_result = await self.session.execute(
-            select(Bookmark.channel_id, Bookmark.message_id).where(Bookmark.user_id == self.user_id)
-        )
-        bm_set = {(b.channel_id, b.message_id) for b in bm_result.all()}
+        bm_set = set()
+        if post_keys:
+            bm_result = await self.session.execute(
+                select(Bookmark.channel_id, Bookmark.message_id).where(
+                    Bookmark.user_id == self.user_id,
+                    tuple_(Bookmark.channel_id, Bookmark.message_id).in_(post_keys),
+                )
+            )
+            bm_set = {(b.channel_id, b.message_id) for b in bm_result.all()}
 
         items = []
         for p in posts:

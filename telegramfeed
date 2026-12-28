@@ -39,7 +39,11 @@ detect_compose() {
   return 1
 }
 
-COMPOSE_BIN="$(detect_compose)" || { echo "[telegramfeed][error] Docker Compose not found." >&2; exit 1; }
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  COMPOSE_BIN="$(detect_compose)" || { echo "[telegramfeed][error] Docker Compose not found." >&2; exit 1; }
+else
+  COMPOSE_BIN="${COMPOSE_BIN:-$(detect_compose || true)}"
+fi
 compose() { # shellcheck disable=SC2086
   $COMPOSE_BIN "$@"
 }
@@ -107,14 +111,81 @@ alembic_head() {
   grep -hE '^revision = ' backend/migrations/versions/*.py 2>/dev/null | tail -1 | sed -E "s/.*revision = [\"']([^\"']+)[\"'].*/\1/" || true
 }
 
-# Run a command inside a throwaway container that mounts the named volumes,
-# so we can read/write volumes even when the api container is stopped.
-volume_run() {
-  # $1 = command to run (with $TMP mapping handled by caller)
-  docker run --rm \
-    -v telegramfeed_media:/data/media:ro \
-    -v telegramfeed_session:/data/session:ro \
-    "$@" >/dev/null 2>&1
+compose_project_name() {
+  local name="${COMPOSE_PROJECT_NAME:-$(env_get COMPOSE_PROJECT_NAME)}"
+  if [[ -n "$name" ]]; then printf '%s\n' "$name"; return 0; fi
+  # Compose v2 embeds the resolved project name in `config --format json`.
+  name="$(compose config --format json 2>/dev/null | sed -n 's/^[[:space:]]*"name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || true)"
+  if [[ -n "$name" ]]; then printf '%s\n' "$name"; return 0; fi
+  # Next best: labels on an existing container belonging to this project.
+  local cid
+  cid="$(compose ps -aq 2>/dev/null | head -1 || true)"
+  if [[ -n "$cid" ]]; then
+    name="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$cid" 2>/dev/null || true)"
+    if [[ -n "$name" ]]; then printf '%s\n' "$name"; return 0; fi
+  fi
+  basename "$SCRIPT_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-'
+}
+
+# Resolve the actual Docker volume name for a Compose volume key without
+# assuming the project prefix or creating an empty shadow volume.
+# Usage: resolve_volume <key> [require|create]
+resolve_volume() {
+  local key="$1" mode="${2:-require}"
+  local project name=""
+  project="$(compose_project_name)"
+  if [[ -n "$project" ]]; then
+    name="$(docker volume ls -q \
+      --filter "label=com.docker.compose.project=${project}" \
+      --filter "label=com.docker.compose.volume=${key}" 2>/dev/null | head -1 || true)"
+    if [[ -n "$name" ]]; then printf '%s\n' "$name"; return 0; fi
+  fi
+  # Legacy/manual unprefixed volume.
+  if docker volume inspect "$key" >/dev/null 2>&1; then
+    printf '%s\n' "$key"; return 0
+  fi
+  # Compose default project-prefixed name.
+  if [[ -n "$project" ]] && docker volume inspect "${project}_${key}" >/dev/null 2>&1; then
+    printf '%s\n' "${project}_${key}"; return 0
+  fi
+  if [[ "$mode" == "create" ]]; then
+    name="${project:+${project}_}${key}"
+    if [[ -n "$project" ]]; then
+      docker volume create \
+        --label "com.docker.compose.project=${project}" \
+        --label "com.docker.compose.volume=${key}" "$name" >/dev/null 2>&1 || return 1
+    else
+      docker volume create "$name" >/dev/null 2>&1 || return 1
+    fi
+    printf '%s\n' "$name"; return 0
+  fi
+  return 1
+}
+
+sha256_of() {
+  if have sha256sum; then
+    sha256sum "$1" | awk '{print $1}'
+  elif have openssl; then
+    openssl dgst -sha256 "$1" | awk '{print $NF}'
+  else
+    return 1
+  fi
+}
+
+# Normalize a tar member name and reject absolute paths or traversal segments.
+# Accepts legacy archives that prefix every member with "./".
+normalize_archive_entry() {
+  local entry="$1"
+  while [[ "$entry" == ./* ]]; do
+    entry="${entry#./}"
+  done
+  [[ -n "$entry" ]] || return 1
+  [[ "$entry" != /* ]] || return 1
+  [[ "$entry" != *//* ]] || return 1
+  case "/$entry/" in
+    */../*|*/./*) return 1 ;;
+  esac
+  printf '%s\n' "$entry"
 }
 
 # ---------- A. Start / Stop / Restart ----------
@@ -383,6 +454,13 @@ cmd_update() {
     die "PostgreSQL is not running. Start first: ./telegramfeed start"
   fi
 
+  step "Creating pre-update safety backup"
+  local prebackup="pre-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+  if ! "$SCRIPT_DIR/telegramfeed" backup "$prebackup" >/dev/null 2>&1; then
+    die "Pre-update backup failed; update aborted (volumes preserved). Run: ./telegramfeed backup manually to diagnose."
+  fi
+  log "Pre-update backup created: $prebackup"
+
   step "Building new application images"
   compose build >/dev/null 2>&1 || compose build || die "Image build failed. Update aborted (volumes preserved)."
 
@@ -430,6 +508,23 @@ cmd_update() {
 }
 
 # ---------- E. Backup ----------
+_BACKUP_TMP=""
+_BACKUP_STOPPED=0
+_BACKUP_OUT=""
+
+_backup_cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ "$_BACKUP_STOPPED" -eq 1 ]]; then
+    if ! compose start tgfeed api worker >/dev/null 2>&1; then
+      warn "Could not automatically restart tgfeed/API/Worker. Run: ./telegramfeed start"
+    fi
+  fi
+  if [[ -n "$_BACKUP_TMP" ]]; then rm -rf "$_BACKUP_TMP"; fi
+  if [[ -n "$_BACKUP_OUT" ]]; then rm -f "${_BACKUP_OUT}.partial.$$"; fi
+  exit "$rc"
+}
+
 cmd_backup() {
   require_env
   require_docker
@@ -438,112 +533,197 @@ cmd_backup() {
 
   step "Creating backup"
   [[ -e "$out" ]] && die "Backup file already exists: $out"
+  have sha256sum || have openssl || die "Need sha256sum or openssl to create backup checksums."
 
-  local tmp; tmp="$(mktemp -d)"
-  chmod 700 "$tmp"
-  trap 'rm -rf "$tmp"' EXIT
+  local media_vol session_vol
+  media_vol="$(resolve_volume telegramfeed_media require)" || die "Media volume not found. Start the stack first: ./telegramfeed start"
+  session_vol="$(resolve_volume telegramfeed_session require)" || die "Session volume not found. Start the stack first: ./telegramfeed start"
+
+  _BACKUP_TMP="$(mktemp -d)"
+  chmod 700 "$_BACKUP_TMP"
+  _BACKUP_OUT="$out"
+  _BACKUP_STOPPED=0
+  trap '_backup_cleanup' EXIT
+  local tmp="$_BACKUP_TMP"
 
   local missing=()
 
   # Stop API and Worker so the Telegram session (SQLite + WAL) and media are not
   # concurrently written while being archived. PostgreSQL stays up for pg_dump.
   compose stop tgfeed api worker >/dev/null 2>&1 || true
+  _BACKUP_STOPPED=1
 
   # 1. PostgreSQL database dump (consistent custom format).
   log "Dumping PostgreSQL database..."
   if ! compose exec -T db pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$tmp/db.dump" 2>/dev/null; then
-    missing+=("postgresql")
+    die "PostgreSQL dump failed. Archive was not created; services will be restarted."
   fi
-  [[ -s "$tmp/db.dump" ]] || missing+=("postgresql")
+  [[ -s "$tmp/db.dump" ]] || die "PostgreSQL dump is empty. Archive was not created; services will be restarted."
 
-  # 2. Media files (volume tarball via helper container; works while api stopped).
+  # 2. Media files (resolved Compose volume; works while api stopped).
   log "Archiving media files..."
   if ! docker run --rm \
-      -v telegramfeed_media:/data/media:ro \
+      -v "${media_vol}:/data/media:ro" \
       -v "$tmp":/out:z \
       alpine tar czf /out/media.tgz -C /data media 2>/dev/null; then
     missing+=("media")
   fi
-  [[ -f "$tmp/media.tgz" ]] || missing+=("media")
+  [[ -s "$tmp/media.tgz" ]] || missing+=("media")
 
   # 3. Telegram session directory (SQLite session + WAL).
   log "Archiving Telegram session..."
   if ! docker run --rm \
-      -v telegramfeed_session:/data/session:ro \
+      -v "${session_vol}:/data/session:ro" \
       -v "$tmp":/out:z \
       alpine tar czf /out/session.tgz -C /data session 2>/dev/null; then
     missing+=("session")
   fi
-  [[ -f "$tmp/session.tgz" ]] || missing+=("session")
+  [[ -s "$tmp/session.tgz" ]] || missing+=("session")
 
   # 4. Configuration (.env).
   log "Archiving configuration..."
   if [[ -f .env ]]; then
     cp .env "$tmp/env.backup"
     chmod 600 "$tmp/env.backup"
+    [[ -s "$tmp/env.backup" ]] || missing+=("config (.env)")
   else
     missing+=("config (.env)")
   fi
 
-  # Restart services we stopped.
-  compose start tgfeed api worker >/dev/null 2>&1 || true
+  # Restart services before validating/archiving; trap also restarts on failure.
+  if ! compose start tgfeed api worker >/dev/null 2>&1; then
+    die "Backup component capture failed to restart services; run ./telegramfeed start. Missing: ${missing[*]:-none}"
+  fi
+  _BACKUP_STOPPED=0
 
   # Validate: must not silently succeed if any component was omitted.
   if [[ ${#missing[@]} -gt 0 ]]; then
     die "Backup failed: missing components -> ${missing[*]}. No archive was created."
   fi
 
-  tar czf "$out" -C "$tmp" .
-  chmod 600 "$out"
-  trap - EXIT
-  rm -rf "$tmp"
+  # Integrity manifest (SHA-256) embedded inside the archive.
+  local manifest="$tmp/manifest.sha256"
+  : > "$manifest"
+  local f h
+  for f in db.dump media.tgz session.tgz env.backup; do
+    h="$(sha256_of "$tmp/$f")" || die "Failed to compute checksum for $f."
+    printf '%s  %s\n' "$h" "$f" >> "$manifest"
+  done
+  chmod 600 "$manifest" "$tmp/db.dump" "$tmp/media.tgz" "$tmp/session.tgz" "$tmp/env.backup"
+
+  local partial="${out}.partial.$$"
+  umask 077
+  tar czf "$partial" -C "$tmp" db.dump media.tgz session.tgz env.backup manifest.sha256
+  chmod 600 "$partial"
+  mv "$partial" "$out"
 
   log "Backup written: $out"
   echo "  Archive permissions: 600 (contains secrets — treat as a secret)"
-  echo "  Components: postgresql, media, telegram-session, config"
+  echo "  Components: postgresql, media, telegram-session, config, sha256 manifest"
   echo "  Restore: ./telegramfeed restore $out"
 }
 
 # ---------- F. Restore ----------
+_RESTORE_TMP=""
+_RESTORE_ACTIVE=0
+_RESTORE_SAFETY=""
+
+_restore_cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n "$_RESTORE_TMP" ]]; then rm -rf "$_RESTORE_TMP"; fi
+  if [[ "$_RESTORE_ACTIVE" -eq 1 && "$rc" -ne 0 ]]; then
+    warn "Restore did not complete. Attempting to bring existing services back up..."
+    if ! compose up -d tgfeed db api worker >/dev/null 2>&1; then
+      warn "Could not restart services automatically. Run: ./telegramfeed start"
+    fi
+    warn "Safety backup (if created): ${_RESTORE_SAFETY:-none}. Recovery: ./telegramfeed restore <safety-backup>"
+  fi
+  _RESTORE_TMP=""
+  exit "$rc"
+}
+
+validate_nested_tar() {
+  local archive="$1" prefix="$2" listing entry norm has_prefix=0
+  listing="$(tar tzf "$archive" 2>/dev/null)" || return 1
+  [[ -n "$listing" ]] || return 1
+  while IFS= read -r entry; do
+    [[ -z "$entry" ]] && continue
+    norm="$(normalize_archive_entry "$entry")" || {
+      warn "Unsafe path in nested archive: $entry"
+      return 1
+    }
+    case "$norm" in
+      "$prefix"|"$prefix/") has_prefix=1 ;;
+      "$prefix/"*) ;;
+      *) warn "Unexpected path in nested archive: $entry"; return 1 ;;
+    esac
+  done <<< "$listing"
+  if [[ "$has_prefix" -ne 1 ]]; then
+    warn "Nested archive '$archive' is missing the '$prefix/' directory."
+    return 1
+  fi
+  if tar tvzf "$archive" 2>/dev/null | awk 'substr($1,1,1)!="-" && substr($1,1,1)!="d" {found=1} END {exit found?1:0}'; then
+    return 0
+  fi
+  warn "Nested archive contains unsupported entry types: $archive"
+  return 1
+}
+
 cmd_restore() {
   require_env
   require_docker
   require_compose_valid
   local file="${1:-}"
-  [[ -f "$file" ]] || die "usage: telegramfeed restore <backup.tar.gz>"
+  [[ -n "$file" && -f "$file" ]] || die "usage: telegramfeed restore <backup.tar.gz>"
 
   step "Validating backup archive"
   if ! tar tzf "$file" >/dev/null 2>&1; then
     die "Invalid archive: '$file' is not a readable gzip tarball."
   fi
 
-  # Inspect archive contents and reject unsafe paths / traversal.
-  local listing unsafe=0
+  # Inspect archive contents; allow only the known top-level regular files.
+  # Accept legacy archives whose members are prefixed with "./".
+  local listing entry norm
   listing="$(tar tzf "$file" 2>/dev/null)"
-  local entry
+  local has_db=0 has_media=0 has_session=0 has_env=0 has_manifest=0
   while IFS= read -r entry; do
-    case "$entry" in
-      ..*|*/..*|/*|~*) unsafe=1 ;;
+    [[ -z "$entry" ]] && continue
+    norm="$(normalize_archive_entry "$entry")" || die "Unsafe path in backup archive: '$entry'. Aborting restore."
+    case "$norm" in
+      db.dump) has_db=$((has_db + 1)) ;;
+      media.tgz) has_media=$((has_media + 1)) ;;
+      session.tgz) has_session=$((has_session + 1)) ;;
+      env.backup) has_env=$((has_env + 1)) ;;
+      manifest.sha256) has_manifest=$((has_manifest + 1)) ;;
+      *) die "Unexpected entry in backup archive: '$entry'. Aborting restore." ;;
     esac
   done <<< "$listing"
-  if [[ "$unsafe" -eq 1 ]]; then
-    die "Unsafe paths detected in archive (traversal or absolute). Aborting restore."
+  if ! tar tvzf "$file" 2>/dev/null | awk 'substr($1,1,1)!="-" {found=1} END {exit found?1:0}'; then
+    die "Archive contains directories, links, or unsupported entry types. Aborting restore."
   fi
-
-  local has_db=0 has_media=0 has_session=0 has_env=0
-  echo "$listing" | grep -q '^db\.dump$' && has_db=1
-  echo "$listing" | grep -q '^media\.tgz$' && has_media=1
-  echo "$listing" | grep -q '^session\.tgz$' && has_session=1
-  echo "$listing" | grep -q '^env\.backup$' && has_env=1
+  for norm in db.dump media.tgz session.tgz env.backup manifest.sha256; do
+    case "$norm" in
+      db.dump) [[ $has_db -le 1 ]] || die "Duplicate db.dump in archive. Aborting restore." ;;
+      media.tgz) [[ $has_media -le 1 ]] || die "Duplicate media.tgz in archive. Aborting restore." ;;
+      session.tgz) [[ $has_session -le 1 ]] || die "Duplicate session.tgz in archive. Aborting restore." ;;
+      env.backup) [[ $has_env -le 1 ]] || die "Duplicate env.backup in archive. Aborting restore." ;;
+      manifest.sha256) [[ $has_manifest -le 1 ]] || die "Duplicate manifest.sha256 in archive. Aborting restore." ;;
+    esac
+  done
 
   echo "Archive contents:"
-  echo "  database: $([[ $has_db -eq 1 ]] && echo present || echo MISSING)"
-  echo "  media:    $([[ $has_media -eq 1 ]] && echo present || echo MISSING)"
-  echo "  session:  $([[ $has_session -eq 1 ]] && echo present || echo MISSING)"
-  echo "  config:   $([[ $has_env -eq 1 ]] && echo present || echo MISSING)"
+  echo "  database:  $([[ $has_db -eq 1 ]] && echo present || echo MISSING)"
+  echo "  media:     $([[ $has_media -eq 1 ]] && echo present || echo MISSING)"
+  echo "  session:   $([[ $has_session -eq 1 ]] && echo present || echo MISSING)"
+  echo "  config:    $([[ $has_env -eq 1 ]] && echo present || echo MISSING)"
+  echo "  checksums: $([[ $has_manifest -eq 1 ]] && echo present || echo MISSING)"
 
-  if [[ $has_db -eq 0 || $has_media -eq 0 || $has_session -eq 0 ]]; then
+  if [[ $has_db -ne 1 || $has_media -ne 1 || $has_session -ne 1 ]]; then
     die "Archive is missing required components (database/media/session). Aborting restore."
+  fi
+  if [[ $has_manifest -ne 1 ]]; then
+    warn "Legacy backup archive has no checksum manifest; integrity verification will be skipped."
   fi
 
   # Explicit confirmation before overwriting data.
@@ -555,64 +735,131 @@ cmd_restore() {
   [[ "${ans:-}" == "YES" ]] || { log "Restore aborted."; exit 1; }
 
   # Safety backup of the current installation where possible.
-  local safety=""
-  if svc_running db || [[ -f .env ]]; then
-    safety="safety-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+  _RESTORE_SAFETY=""
+  if svc_running db; then
+    local safety="safety-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
     log "Creating safety backup of current installation: $safety"
-    if ! ./telegramfeed backup "$safety" >/dev/null 2>&1; then
-      warn "Safety backup could not be created. Continuing with restore."
-      safety=""
+    if ! "$SCRIPT_DIR/telegramfeed" backup "$safety" >/dev/null 2>&1; then
+      die "Safety backup could not be created. Restore aborted before modifying data. Fix backup first."
+    fi
+    _RESTORE_SAFETY="$safety"
+    log "Safety backup created: $safety"
+  else
+    warn "Database is not running; skipping safety backup of current data."
+  fi
+
+  _RESTORE_TMP="$(mktemp -d)"
+  chmod 700 "$_RESTORE_TMP"
+  local tmp="$_RESTORE_TMP"
+  trap '_restore_cleanup' EXIT
+
+  (umask 077; tar xzf "$file" -C "$tmp" --no-same-owner --no-same-permissions) || die "Failed to extract backup archive."
+  chmod 600 "$tmp/env.backup" 2>/dev/null || true
+
+  # Validate manifest syntax/coverage and checksums before touching live data.
+  if [[ $has_manifest -eq 1 ]]; then
+    if grep -Evq '^[0-9a-f]{64}  (db\.dump|media\.tgz|session\.tgz|env\.backup)$' "$tmp/manifest.sha256"; then
+      die "Backup checksum manifest is malformed. Aborting before modifying data."
+    fi
+    local req
+    for req in db.dump media.tgz session.tgz; do
+      grep -Eq "^[0-9a-f]{64}  ${req}$" "$tmp/manifest.sha256" || die "Checksum manifest is missing $req. Aborting."
+    done
+    if [[ $has_env -eq 1 ]]; then
+      grep -Eq '^[0-9a-f]{64}  env\.backup$' "$tmp/manifest.sha256" || die "Checksum manifest is missing env.backup. Aborting."
+    fi
+    if have sha256sum; then
+      (cd "$tmp" && sha256sum -c manifest.sha256 >/dev/null 2>&1) || die "Backup checksum validation failed. Aborting before modifying data."
     else
-      log "Safety backup created: $safety"
+      while read -r expected fname; do
+        [[ -n "${fname:-}" ]] || continue
+        actual="$(sha256_of "$tmp/$fname")" || die "Cannot verify checksum for $fname."
+        [[ "$actual" == "$expected" ]] || die "Backup checksum mismatch for $fname. Aborting before modifying data."
+      done < "$tmp/manifest.sha256"
     fi
   fi
 
-  local tmp; tmp="$(mktemp -d)"
-  chmod 700 "$tmp"
-  trap 'rm -rf "$tmp"' EXIT
+  validate_nested_tar "$tmp/media.tgz" media || die "Media archive validation failed. Aborting before modifying data."
+  validate_nested_tar "$tmp/session.tgz" session || die "Session archive validation failed. Aborting before modifying data."
 
-  tar xzf "$file" -C "$tmp"
-
-  # Stop services that could modify restored data. Keep PostgreSQL available.
+  # From this point on, failures must attempt to bring existing services back.
   step "Stopping API and Worker"
   compose stop tgfeed api worker >/dev/null 2>&1 || true
+  _RESTORE_ACTIVE=1
 
-  # 8. Restore PostgreSQL (db must stay up).
+  # Ensure PostgreSQL is available for restore.
+  compose up -d db >/dev/null 2>&1 || die "Failed to start PostgreSQL for restore. Safety backup: ${_RESTORE_SAFETY:-none}"
+  local tries=0
+  until compose exec -T db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [[ "$tries" -gt 30 ]]; then
+      die "PostgreSQL not ready for restore. Safety backup: ${_RESTORE_SAFETY:-none}"
+    fi
+    sleep 2
+  done
+
+  # Restore PostgreSQL (Compose service target, never a hardcoded container name).
   step "Restoring PostgreSQL database"
-  compose cp "$tmp/db.dump" "telegramfeed-db:/tmp/restore.dump" >/dev/null 2>&1 || die "Failed to copy database dump to the db container."
-  # Validate the archive header/index before any destructive --clean restore so a
-  # corrupt dump cannot leave the database partially wiped.
-  if ! compose exec -T db sh -c "pg_restore -l /tmp/restore.dump >/dev/null" >/dev/null 2>&1; then
-    die "Backup validation failed: database dump is corrupt or not a valid pg_dump archive. Aborting before restore. Safety backup: $safety"
+  if ! compose exec -T db sh -c 'cat > /tmp/restore.dump' < "$tmp/db.dump"; then
+    die "Failed to copy database dump into the db service. Safety backup: ${_RESTORE_SAFETY:-none}"
   fi
-  if ! compose exec -T db sh -c "pg_restore -U '$PG_USER' -d '$PG_DB' --clean --if-exists --no-owner /tmp/restore.dump" >/dev/null 2>&1; then
-    die "Database restore failed. Safety backup: $safety. Recovery: restore the safety backup, then re-run migrations."
+  if ! compose exec -T db sh -c 'pg_restore -l /tmp/restore.dump >/dev/null' >/dev/null 2>&1; then
+    compose exec -T db rm -f /tmp/restore.dump >/dev/null 2>&1 || true
+    die "Backup validation failed: database dump is corrupt or not a valid pg_dump archive. Safety backup: ${_RESTORE_SAFETY:-none}"
   fi
+  if ! compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner /tmp/restore.dump' >/dev/null 2>&1; then
+    compose exec -T db rm -f /tmp/restore.dump >/dev/null 2>&1 || true
+    die "Database restore failed. Safety backup: ${_RESTORE_SAFETY:-none}. Recovery: ./telegramfeed restore <safety-backup>"
+  fi
+  compose exec -T db rm -f /tmp/restore.dump >/dev/null 2>&1 || true
   log "Database restored."
 
-  # 9. Restore media files into the media volume via helper container.
+  # Restore media files into the resolved media volume via helper container.
   step "Restoring media files"
-  if [[ $has_media -eq 1 ]]; then
-    docker run --rm \
-      -v telegramfeed_media:/data/media \
+  local media_vol session_vol
+  media_vol="$(resolve_volume telegramfeed_media create)" || die "Could not resolve media volume. Safety backup: ${_RESTORE_SAFETY:-none}"
+  if ! docker run --rm \
+      -v "${media_vol}:/restore" \
       -v "$tmp":/in:z \
-      alpine sh -c "rm -rf /data/media/* && tar xzf /in/media.tgz -C /data" >/dev/null 2>&1 || die "Media restore failed. Safety backup: $safety."
-    log "Media restored."
+      alpine sh -c '
+        set -eu
+        rm -rf /restore/.restore-staging
+        mkdir -p /restore/.restore-staging
+        tar xzf /in/media.tgz -C /restore/.restore-staging
+        test -d /restore/.restore-staging/media
+        find /restore -mindepth 1 -maxdepth 1 ! -name .restore-staging -exec rm -rf {} +
+        cp -a /restore/.restore-staging/media/. /restore/
+        rm -rf /restore/.restore-staging
+      ' >/dev/null 2>&1; then
+    die "Media restore failed. Safety backup: ${_RESTORE_SAFETY:-none}. Recovery: ./telegramfeed restore <safety-backup>"
   fi
+  log "Media restored."
 
-  # 10. Restore Telegram session safely (worker stopped, no concurrent writes).
+  # Restore Telegram session safely (worker stopped, no concurrent writes).
   step "Restoring Telegram session"
-  if [[ $has_session -eq 1 ]]; then
-    docker run --rm \
-      -v telegramfeed_session:/data/session \
+  session_vol="$(resolve_volume telegramfeed_session create)" || die "Could not resolve session volume. Safety backup: ${_RESTORE_SAFETY:-none}"
+  if ! docker run --rm \
+      -v "${session_vol}:/restore" \
       -v "$tmp":/in:z \
-      alpine sh -c "rm -rf /data/session/* && tar xzf /in/session.tgz -C /data && chmod 600 /data/session/* 2>/dev/null || true" >/dev/null 2>&1 || die "Session restore failed. Safety backup: $safety."
-    log "Telegram session restored."
+      alpine sh -c '
+        set -eu
+        rm -rf /restore/.restore-staging
+        mkdir -p /restore/.restore-staging
+        tar xzf /in/session.tgz -C /restore/.restore-staging
+        test -d /restore/.restore-staging/session
+        find /restore -mindepth 1 -maxdepth 1 ! -name .restore-staging -exec rm -rf {} +
+        cp -a /restore/.restore-staging/session/. /restore/
+        find /restore -type f -exec chmod 600 {} +
+        rm -rf /restore/.restore-staging
+      ' >/dev/null 2>&1; then
+    die "Session restore failed. Safety backup: ${_RESTORE_SAFETY:-none}. Recovery: ./telegramfeed restore <safety-backup>"
   fi
+  log "Telegram session restored."
 
-  # 11. Restore configuration only with deliberate, validated procedure.
+  # Restore configuration only with deliberate, validated procedure.
   step "Restoring configuration"
   if [[ $has_env -eq 1 ]]; then
+    [[ -s "$tmp/env.backup" ]] || die "Restored .env is empty. Safety backup: ${_RESTORE_SAFETY:-none}"
     cp "$tmp/env.backup" .env
     chmod 600 .env
     log "Configuration (.env) restored. Run: ./telegramfeed restart  to apply."
@@ -620,11 +867,11 @@ cmd_restore() {
     log "No configuration in archive; current .env preserved."
   fi
 
-  # 12. Recreate and start services.
+  # Recreate and start services.
   step "Recreating and starting services"
-  compose up -d tgfeed db api worker >/dev/null 2>&1 || compose up -d tgfeed db api worker || die "Failed to start services after restore."
+  compose up -d tgfeed db api worker >/dev/null 2>&1 || die "Failed to start services after restore. Safety backup: ${_RESTORE_SAFETY:-none}"
 
-  # 13. Verify readiness and data integrity.
+  # Verify readiness and data integrity.
   step "Verifying readiness and data integrity"
   local ready=0 i
   for i in $(seq 1 60); do
@@ -635,17 +882,17 @@ cmd_restore() {
     sleep 2
   done
   if [[ "$ready" -ne 1 ]]; then
-    die "API did not become ready after restore. Safety backup: $safety. Check: ./telegramfeed logs api"
+    die "API did not become ready after restore. Safety backup: ${_RESTORE_SAFETY:-none}. Check: ./telegramfeed logs api"
   fi
   if ! svc_running worker; then
-    die "Worker not running after restore. Safety backup: $safety. Check: ./telegramfeed logs worker"
+    die "Worker not running after restore. Safety backup: ${_RESTORE_SAFETY:-none}. Check: ./telegramfeed logs worker"
   fi
 
-  # 14. Report success only when all required operations succeeded.
+  _RESTORE_ACTIVE=0
   echo
   log "Restore complete."
   echo "  Archive: $file (original preserved)"
-  [[ -n "$safety" ]] && echo "  Safety backup: $safety"
+  [[ -n "$_RESTORE_SAFETY" ]] && echo "  Safety backup: $_RESTORE_SAFETY"
   echo "  Database, media, Telegram session, and configuration restored."
   echo "  Services restarted. Migration revision: $(db_migration_revision)"
 }
@@ -803,21 +1050,23 @@ usage() {
   echo "  uninstall [--purge]"
 }
 
-CMD="${1:-status}"; shift || true
-case "$CMD" in
-  start) cmd_start ;;
-  stop) cmd_stop ;;
-  restart) cmd_restart ;;
-  status) cmd_status ;;
-  logs) cmd_logs "${1:-}" ;;
-  doctor) cmd_doctor ;;
-  update) cmd_update ;;
-  backup) cmd_backup "${1:-}" ;;
-  restore) cmd_restore "${1:-}" ;;
-  telegram) cmd_telegram "${1:-status}" ;;
-  admin) cmd_admin "${1:-create}" ;;
-  setup) cmd_setup ;;
-  uninstall) cmd_uninstall "${1:-}" ;;
-  -h|--help|help) usage ;;
-  *) usage; exit 1 ;;
-esac
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  CMD="${1:-status}"; shift || true
+  case "$CMD" in
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    restart) cmd_restart ;;
+    status) cmd_status ;;
+    logs) cmd_logs "${1:-}" ;;
+    doctor) cmd_doctor ;;
+    update) cmd_update ;;
+    backup) cmd_backup "${1:-}" ;;
+    restore) cmd_restore "${1:-}" ;;
+    telegram) cmd_telegram "${1:-status}" ;;
+    admin) cmd_admin "${1:-create}" ;;
+    setup) cmd_setup ;;
+    uninstall) cmd_uninstall "${1:-}" ;;
+    -h|--help|help) usage ;;
+    *) usage; exit 1 ;;
+  esac
+fi

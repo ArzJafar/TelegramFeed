@@ -28,6 +28,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
+from app.core.runtime_settings import get_effective_trusted_embed_origins
 from app.services.media_backfill_service import MediaBackfillService
 from app.services.setting_service import SettingService
 
@@ -43,7 +44,9 @@ async def lifespan(app: FastAPI):
     # still start if the database is temporarily unavailable).
     try:
         async with SessionLocal() as session:
-            await SettingService(session).seed_defaults()
+            setting_service = SettingService(session)
+            await setting_service.seed_defaults()
+            await setting_service.refresh_runtime_settings()
             # Automatically discover historical posts missing media links.
             # Idempotent and bounded: never blocks startup, never duplicates
             # jobs, and does not reset sync cursors or re-sync channels.
@@ -70,13 +73,16 @@ class CSPMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
-        trusted = settings.trusted_embed_origins_list
-        frame_ancestors = " ".join(f"'{origin}'" for origin in trusted) if trusted else "'none'"
-        response.headers["Content-Security-Policy"] = (
-            f"default-src 'self'; frame-ancestors {frame_ancestors}; "
-            "object-src 'none'; base-uri 'self'; img-src 'self' data:; "
-            "font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
-        )
+        trusted = get_effective_trusted_embed_origins()
+        # CSP origin-source expressions must not be quoted and are validated by
+        # Settings (scheme://host[:port], no wildcards/paths/injection).
+        frame_ancestors = " ".join(trusted) if trusted else "'none'"
+        if "content-security-policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = (
+                f"default-src 'self'; frame-ancestors {frame_ancestors}; "
+                "object-src 'none'; base-uri 'self'; img-src 'self' data:; "
+                "font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+            )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         # X-Frame-Options must not contradict CSP frame-ancestors. When trusted
@@ -89,22 +95,27 @@ class CSPMiddleware(BaseHTTPMiddleware):
 app.add_middleware(CSPMiddleware)
 
 # CORS restricted to explicit origins; never a wildcard with credentials.
-# When CORS_ORIGINS is unset, allow the app's own localhost dev origins
-# (the API self-hosts the frontend in production, so same-origin needs no CORS).
+# When CORS_ORIGINS is unset, allow the app's own localhost dev origins only
+# outside production (the API self-hosts the frontend in production, so
+# same-origin requests need no CORS and production defaults to no CORS origins).
 _DEFAULT_CORS_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:8000",
     "http://127.0.0.1:8000",
 ]
-origins = settings.cors_origins_list or _DEFAULT_CORS_ORIGINS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+origins = settings.cors_origins_list
+if not origins and settings.environment != "production":
+    origins = _DEFAULT_CORS_ORIGINS
+if origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept"],
+        max_age=600,
+    )
 
 
 @app.exception_handler(AppError)
@@ -152,6 +163,24 @@ if not (FRONTEND_DIST / "index.html").exists():
         FRONTEND_DIST = _dev
 
 
+def _resolve_spa_candidate(root: Path, full_path: str) -> Path | None:
+    """Return a contained file under *root* or None (traversal/invalid/API)."""
+    if full_path in ("api", "api/") or full_path.startswith(("api/", "/api/")):
+        return None
+    if "\x00" in full_path:
+        return None
+    root_resolved = root.resolve()
+    try:
+        candidate = (root_resolved / full_path).resolve()
+    except (OSError, ValueError):
+        return None
+    if candidate != root_resolved and not candidate.is_relative_to(root_resolved):
+        return None
+    if full_path and candidate.is_file():
+        return candidate
+    return None
+
+
 def _mount_frontend() -> None:
     if not (FRONTEND_DIST / "index.html").exists():
         return
@@ -159,15 +188,25 @@ def _mount_frontend() -> None:
     if assets.exists():
         app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
+    root = FRONTEND_DIST.resolve()
+
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str):
         # API paths that did not match a router must 404, never return index.html.
-        if full_path.startswith("api/") or full_path.startswith("/api/"):
+        if full_path in ("api", "api/") or full_path.startswith(("api/", "/api/")):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-        candidate = FRONTEND_DIST / full_path
+        if "\x00" in full_path:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+        root_resolved = root.resolve()
+        try:
+            candidate = (root_resolved / full_path).resolve()
+        except (OSError, ValueError):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found") from None
+        if candidate != root_resolved and not candidate.is_relative_to(root_resolved):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
         if full_path and candidate.is_file():
             return FileResponse(candidate)
-        return FileResponse(FRONTEND_DIST / "index.html")
+        return FileResponse(root_resolved / "index.html")
 
 
 _mount_frontend()

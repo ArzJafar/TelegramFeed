@@ -1,5 +1,6 @@
 """Security utilities: password hashing and session tokens."""
 
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -28,6 +29,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def generate_session_token() -> str:
     """Generate a cryptographically random session token."""
     return secrets.token_urlsafe(48)
+
+
+def hash_session_token(token: str) -> str:
+    """Hash a session token before persistence/lookup (never store raw tokens)."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def compute_expires_at(ttl_seconds: Optional[int] = None) -> datetime:

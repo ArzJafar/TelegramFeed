@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.base import BaseSchema
 
@@ -15,9 +15,16 @@ class CategoryCreate(BaseModel):
 
 
 class CategoryUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=255)
-    slug: Optional[str] = Field(default=None, max_length=255)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    slug: Optional[str] = Field(default=None, min_length=1, max_length=255)
     description: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _reject_null_for_required_fields(self) -> "CategoryUpdate":
+        for field_name in ("name", "slug"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
 
 
 class CategoryOut(BaseSchema):

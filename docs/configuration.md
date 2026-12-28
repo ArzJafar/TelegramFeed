@@ -56,27 +56,45 @@ follow the field names (case-insensitive).
 
 ## Administrator-managed application settings
 
-The settings API (`/api/v1/settings`, admin-only) stores key/value rows in `application_settings`.
-Defaults are defined in `app/services/setting_service.py`:
+The settings API (`/api/v1/settings`, admin-only) exposes a small whitelist of runtime-configurable
+settings stored as key/value rows in `application_settings`. Other configuration values remain
+environment/`.env`-only and are not editable through this API.
 
-- `app_name` = `TelegramFeed`
-- `public_base_url` = `http://localhost:8000`
-- `app_base_path` = `/`
-- `trusted_embed_origins` = `` (empty)
-- `media_enabled` = `true`
-- `media_max_size_mb` = `50`
-- `sync_interval_seconds` = `300`
-- `sync_history_limit` = `200`
+Runtime-configurable keys (validated on `PATCH`; invalid values return 422):
+
+| Key | Validation | Default (from config) |
+|-----|------------|-----------------------|
+| `trusted_embed_origins` | Comma-separated `http(s)://host[:port]` origins (no wildcards/paths) | `TRUSTED_EMBED_ORIGINS` (empty) |
+| `media_enabled` | boolean (`true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`) | `MEDIA_ENABLED` (`true`) |
+| `media_max_size_mb` | integer 1–10240 | `MEDIA_MAX_SIZE_MB` (`50`) |
+| `sync_interval_seconds` | integer 60–604800 | `SYNC_INTERVAL_SECONDS` (`300`) |
+| `sync_history_limit` | integer 1–10000 | `SYNC_HISTORY_LIMIT` (`200`) |
 
 `api_id` and `api_hash` are stored as secrets via the Telegram setup flow and are excluded from the
-list endpoint. Only whitelisted keys can be updated; unknown keys are rejected. Values are stored
-as strings; the API does not enforce rich types beyond the whitelist.
+settings list endpoint; unknown keys cannot be updated. `GET /settings` returns the whitelisted keys
+with their current values, materialising defaults (from the current env/config) on first use.
 
-## Note on duplication
+### Precedence and application
 
-Some values exist in both runtime configuration (env/`config.py`) and the admin settings table.
-Keep them consistent; aligning precedence is a follow-up item. The worker/runtime primarily reads
-the environment/config, while the admin settings table manages the listed keys.
+1. Environment variables / `backend/app/core/config.py` are the deployment baseline.
+2. A non-null value stored in `application_settings` overrides that baseline at runtime.
+3. `PATCH /settings/{key}` with `{"value": null}` clears the DB override so the deployment baseline
+   applies again.
+4. Changes are picked up immediately by the API process and at the start of each worker loop
+   iteration (the worker refreshes overrides from the database each loop; no container restart is
+   required for these runtime keys). Secrets such as Telegram credentials are resolved from the DB
+   when the Telegram client/session is created; existing restarted containers re-read them, but an
+   already-running worker may need a restart to pick up newly saved Telegram credentials.
+
+Because defaults are materialised into `application_settings`, changing an environment variable in
+`.env` does not override an existing non-null DB value: either update the key via the settings API
+or clear it with `null` to re-inherit the environment baseline.
+
+## Note on backwards compatibility
+
+Keys such as `app_name`, `public_base_url`, and `app_base_path` remain deployment-level settings
+(environment variables / `config.py`) and are not runtime-editable through `/api/v1/settings`.
+Earlier UI builds that referenced those keys receive a 400 from the settings API.
 
 ## Security
 

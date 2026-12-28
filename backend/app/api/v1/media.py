@@ -4,7 +4,7 @@ import logging
 import mimetypes
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,18 +12,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.media_policy import safe_disposition
+from app.core.runtime_settings import get_effective_setting
 from app.models.media import Media
 from app.models.sync_job import SyncJob
 from app.schemas.media import MediaDTO
+from app.services.audit_service import record_audit
 from app.services.media_backfill_service import MediaBackfillService
 from app.services.sync_service import SyncService
 
 router = APIRouter(prefix="/media", tags=["media"])
 logger = logging.getLogger("telegramfeed.media")
 
-# MIME types that must never be rendered inline in the browser (execution risk).
-# They are served as a download attachment so they cannot execute in-page.
-DANGEROUS_INLINE_MIMES = {"image/svg+xml", "text/html"}
+
+def _safe_disposition(mime_type: str | None) -> tuple[str, str]:
+    """Backwards-compatible wrapper around the shared media policy."""
+    return safe_disposition(mime_type)
 
 
 def _resolve_safe_path(root: Path, relative: str) -> Path:
@@ -44,7 +48,7 @@ async def get_media(
 ):
     """Serve a stored media file to an authenticated user."""
     settings = get_settings()
-    if not settings.media_enabled:
+    if not get_effective_setting("media_enabled"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Media disabled")
 
     result = await session.execute(select(Media).where(Media.file_id == file_id))
@@ -61,22 +65,26 @@ async def get_media(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file missing")
 
     # Enforce size limit for retrieval
-    if path.stat().st_size > settings.media_max_size_mb * 1024 * 1024:
+    max_size_mb = get_effective_setting("media_max_size_mb")
+    if path.stat().st_size > max_size_mb * 1024 * 1024:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail="Media exceeds size limit",
         )
 
-    mime = media.mime_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    # Serve dangerous types as a download attachment so they cannot execute
-    # in the browser (HTML/SVG execution risk).
-    disposition = "attachment" if mime in DANGEROUS_INLINE_MIMES else "inline"
-    return FileResponse(
+    stored_mime = media.mime_type or mimetypes.guess_type(path.name)[0]
+    mime, disposition = _safe_disposition(stored_mime)
+    filename = (media.original_name or path.name).replace("\r", "").replace("\n", "")
+    response = FileResponse(
         path=path,
         media_type=mime,
         content_disposition_type=disposition,
-        filename=media.original_name or path.name,
+        filename=filename,
     )
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    # Defense in depth for anything the browser might still try to render.
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
 
 
 @router.get("/{file_id}/meta", response_model=MediaDTO, tags=["media"])
@@ -86,8 +94,7 @@ async def get_media_meta(
     current_user=Depends(get_current_user),
 ):
     """Return public media metadata without exposing the internal storage path."""
-    settings = get_settings()
-    if not settings.media_enabled:
+    if not get_effective_setting("media_enabled"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Media disabled")
 
     result = await session.execute(select(Media).where(Media.file_id == file_id))
@@ -108,6 +115,7 @@ async def get_media_meta(
 
 @router.post("/backfill", tags=["media"])
 async def trigger_media_backfill(
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
@@ -138,6 +146,14 @@ async def trigger_media_backfill(
         getattr(current_user, "id", None),
         created,
     )
+    await record_audit(
+        session,
+        action="media.backfill",
+        user_id=current_user.id,
+        target="all",
+        meta={"new_jobs": created},
+        ip_address=request.client.host if request.client is not None else None,
+    )
     return {
         "status": "queued",
         "new_jobs": created,
@@ -158,7 +174,7 @@ async def media_backfill_status(
 
 @router.get("/backfill/jobs", tags=["media"])
 async def media_backfill_jobs(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=200),
     session: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):

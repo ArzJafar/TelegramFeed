@@ -266,28 +266,9 @@ async def test_client_unreachable_tgfeed_is_error():
             await fetch_channel_feed("linuxor", client=client, base_url="http://tgfeed:8080")
 
 
-async def test_fetch_preview_retries_without_proxy(monkeypatch):
-    """プリプロキسی تلاش شکست بخورد، تلاش دوم مستقیماً (بدون پراکسی) باید نجح کند."""
-    html = Path("/tmp/tme_linuxor_real.html").read_bytes()
+async def test_fetch_preview_does_not_bypass_configured_proxy(monkeypatch):
+    """If the configured proxy blocks t.me, preview must not retry directly."""
     tried: list[bool] = []
-
-    class _FakeResponse:
-        def __init__(self, status: int, headers: dict, content: bytes):
-            self.status_code = status
-            self.headers = headers
-            self._content = content
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def aiter_bytes(self, chunk_size: int = 65536):
-            async def _gen():
-                yield self._content
-
-            return _gen()
 
     class _FakeClient:
         def __init__(self, *, trust_env: bool, **kwargs):
@@ -295,10 +276,10 @@ async def test_fetch_preview_retries_without_proxy(monkeypatch):
             tried.append(trust_env)
 
         def stream(self, method: str, url: str, headers: Optional[dict] = None):
-            if self.trust_env:
-                # simulated: proxy blocks public t.me
-                raise httpx.ConnectError("blocked by proxy", request=httpx.Request("GET", url))
-            return _FakeResponse(200, {"content-type": "text/html"}, html)
+            attempted_url = url
+            raise httpx.ConnectError(
+                "blocked by proxy", request=httpx.Request("GET", attempted_url)
+            )
 
         async def __aenter__(self):
             return self
@@ -311,14 +292,11 @@ async def test_fetch_preview_retries_without_proxy(monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
 
-    videos = await fetch_channel_preview_videos("linuxor")
+    with pytest.raises(TgfeedError, match=r"unreachable|unavailable"):
+        await fetch_channel_preview_videos("linuxor")
 
-    # اول پراکسی (True) rồi مستقیماً (False) تلاش شده باشد
-    assert tried == [True, False]
-    # ویدیو پیام ۷۰۱۹ استخراج شده باشد
-    assert 7019 in videos
-    assert videos[7019][0].video_url is not None
-    assert videos[7019][0].video_url.startswith(CDN)
+    # Only the proxy-aware attempt is made.
+    assert tried == [True]
 
 
 # ---------------------------------------------------------------------------
@@ -668,10 +646,11 @@ async def test_web_sync_preserves_read_bookmark_state_and_detects_real_edits(see
     async with Session() as session:
         channel = await session.get(Channel, channel_id)
         await WebSyncService(session).sync_channel(channel)
-        reading = await session.get(
-            ReadingState, {"user_id": 1, "channel_id": channel_id, "message_id": 1}
+        session.add(
+            ReadingState(
+                user_id=1, channel_id=channel_id, message_id=1, is_read=True
+            )
         )
-        reading.is_read = True
         session.add(Bookmark(user_id=1, channel_id=channel_id, message_id=1))
         post = await session.get(Post, {"channel_id": channel_id, "message_id": 1})
         post.views = 123

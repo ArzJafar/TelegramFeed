@@ -9,12 +9,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
-    Integer,
+    Index,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base
+from app.models.base import Base, BigInt
 
 if TYPE_CHECKING:
     from app.models.post import Post
@@ -29,14 +29,17 @@ class ReadingState(Base):
             ["posts.channel_id", "posts.message_id"],
             ondelete="CASCADE",
         ),
+        Index("ix_reading_states_is_read", "user_id", "is_read"),
     )
 
     user_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+        BigInt, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     channel_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    is_read: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

@@ -10,13 +10,16 @@ Endpoints:
 Never returns API_HASH, session strings, or codes.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.db import get_db
+from app.core.rate_limit import enforce_auth_rate_limit
 from app.models.user import User
 from app.schemas.base import BaseSchema
+from app.services.audit_service import record_audit
 from app.services.setting_service import SettingService
 from app.services.telegram_service import TelegramAuthError, TelegramAuthService
 
@@ -32,20 +35,20 @@ class TelegramStatusOut(BaseSchema):
 
 
 class TelegramSetupIn(BaseSchema):
-    api_id: int
-    api_hash: str
+    api_id: int = Field(gt=0)
+    api_hash: str = Field(min_length=8, max_length=255)
 
 
 class TelegramConnectStartIn(BaseSchema):
-    phone: str
+    phone: str = Field(min_length=5, max_length=32)
 
 
 class TelegramConnectCodeIn(BaseSchema):
-    code: str
+    code: str = Field(min_length=1, max_length=32)
 
 
 class TelegramConnectPasswordIn(BaseSchema):
-    password: str
+    password: str = Field(min_length=1, max_length=255)
 
 
 class TelegramResponse(BaseSchema):
@@ -55,6 +58,10 @@ class TelegramResponse(BaseSchema):
 
 def _auth_service(user_id: int, session: AsyncSession) -> TelegramAuthService:
     return TelegramAuthService(user_id, session)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
 
 
 @router.get("/status", response_model=TelegramStatusOut, tags=["telegram"])
@@ -88,12 +95,21 @@ async def telegram_status(
 )
 async def telegram_setup(
     payload: TelegramSetupIn,
+    request: Request,
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ):
     """Save Telegram API ID and API Hash to application settings (requires restart to take effect in containers)."""
+    enforce_auth_rate_limit(f"telegram-setup:{current_user.id}:{_client_ip(request)}")
     service = SettingService(session)
     await service.set_telegram_credentials(payload.api_id, payload.api_hash)
+    await record_audit(
+        session,
+        action="telegram.setup",
+        user_id=current_user.id,
+        target="credentials",
+        ip_address=_client_ip(request),
+    )
 
     return TelegramResponse(
         ok=True,
@@ -104,10 +120,12 @@ async def telegram_setup(
 @router.post("/connect/start", response_model=TelegramResponse, tags=["telegram"])
 async def telegram_connect_start(
     payload: TelegramConnectStartIn,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
     """Send a login code to the user's phone number."""
+    enforce_auth_rate_limit(f"telegram-start:{current_user.id}:{_client_ip(request)}")
     svc = _auth_service(current_user.id, session)
     if not await svc.is_configured():
         raise HTTPException(
@@ -116,6 +134,12 @@ async def telegram_connect_start(
         )
     try:
         await svc.send_code(payload.phone)
+        await record_audit(
+            session,
+            action="telegram.connect_start",
+            user_id=current_user.id,
+            ip_address=_client_ip(request),
+        )
         return TelegramResponse(ok=True, detail="Code sent. Enter it in the next step.")
     except TelegramAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
@@ -124,13 +148,22 @@ async def telegram_connect_start(
 @router.post("/connect/code", response_model=TelegramResponse, tags=["telegram"])
 async def telegram_connect_code(
     payload: TelegramConnectCodeIn,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
     """Verify the login code. May require 2FA password next."""
+    enforce_auth_rate_limit(f"telegram-code:{current_user.id}:{_client_ip(request)}")
     svc = _auth_service(current_user.id, session)
     try:
         await svc.sign_in_with_code(payload.code)
+        await record_audit(
+            session,
+            action="telegram.connect_code",
+            user_id=current_user.id,
+            meta={"needs_password": bool(svc._state().get("needs_password"))},
+            ip_address=_client_ip(request),
+        )
         if svc._state().get("needs_password"):
             return TelegramResponse(ok=True, detail="Two-step verification password required.")
         return TelegramResponse(ok=True, detail="Telegram connected successfully.")
@@ -141,13 +174,21 @@ async def telegram_connect_code(
 @router.post("/connect/password", response_model=TelegramResponse, tags=["telegram"])
 async def telegram_connect_password(
     payload: TelegramConnectPasswordIn,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
     """Verify the 2FA password to complete sign-in."""
+    enforce_auth_rate_limit(f"telegram-password:{current_user.id}:{_client_ip(request)}")
     svc = _auth_service(current_user.id, session)
     try:
         await svc.sign_in_with_password(payload.password)
+        await record_audit(
+            session,
+            action="telegram.connect_password",
+            user_id=current_user.id,
+            ip_address=_client_ip(request),
+        )
         return TelegramResponse(ok=True, detail="Telegram connected successfully (2FA verified).")
     except TelegramAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
@@ -155,6 +196,7 @@ async def telegram_connect_password(
 
 @router.post("/disconnect", response_model=TelegramResponse, tags=["telegram"])
 async def telegram_disconnect(
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
@@ -162,4 +204,10 @@ async def telegram_disconnect(
     svc = _auth_service(current_user.id, session)
     await svc.disconnect()
     svc._state().clear()
+    await record_audit(
+        session,
+        action="telegram.disconnect",
+        user_id=current_user.id,
+        ip_address=_client_ip(request),
+    )
     return TelegramResponse(ok=True, detail="Disconnected.")

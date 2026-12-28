@@ -20,11 +20,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.runtime_settings import get_effective_setting
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.post import Post
 from app.models.post_media import PostMedia
-from app.models.reading_state import ReadingState
 from app.models.sync_state import SynchronizationState
 from app.services.channel_service import ChannelService
 from app.tgfeed import client as tgfeed_client
@@ -210,14 +210,6 @@ class WebSyncService:
             )
             self.session.add(post)
             await self.session.flush()
-            self.session.add(
-                ReadingState(
-                    user_id=1,  # MVP single admin, preserved for compatibility
-                    channel_id=channel_id,
-                    message_id=item.message_id,
-                    is_read=False,
-                )
-            )
             inserted = 1
         else:
             post = existing
@@ -317,7 +309,7 @@ class WebSyncService:
             media_ids.append(media.id)
             await self.session.flush()
 
-            if not settings.media_enabled:
+            if not get_effective_setting("media_enabled", fallback=settings.media_enabled):
                 continue
 
             disk_path = media_root / media.storage_path if media.storage_path else None

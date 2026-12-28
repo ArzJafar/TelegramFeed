@@ -27,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from telethon import errors as telethon_errors
 
 from app.core.config import get_settings
+from app.core.media_policy import DANGEROUS_MIME_TYPES, is_downloadable_mime, normalize_mime
+from app.core.runtime_settings import get_effective_setting
 from app.models.channel import Channel
 from app.models.media import Media
 from app.models.media_backfill_job import MediaBackfillJob
@@ -50,12 +52,9 @@ STATE_FAILED = "failed"
 STATE_UNAVAILABLE = "unavailable"
 STATE_RETRY_SCHEDULED = "retry_scheduled"
 
-# MIME prefixes we are willing to download and store.
-DOWNLOADABLE_MIME_PREFIXES = ("image/", "video/", "audio/", "application/")
-
-# MIME types that must never be rendered inline in the browser (execution risk).
-# They are still stored and linked, but served as a download attachment.
-DANGEROUS_INLINE_MIMES = {"image/svg+xml", "text/html"}
+# Strict MIME allowlist is defined in app.core.media_policy. Dangerous active
+# content (HTML/SVG/XML/executables) is never downloaded.
+DANGEROUS_INLINE_MIMES = DANGEROUS_MIME_TYPES
 
 # Durable settings keys used to mark that automatic discovery has run.
 MARKER_LAST_DISCOVERY_AT = "media_backfill_last_discovery_at"
@@ -195,15 +194,24 @@ class MediaBackfillService:
         return created
 
     async def has_pending_jobs(self) -> bool:
-        """Return True if any backfill job is pending, processing, or retryable."""
+        """Return True if any backfill job is due now.
+
+        Future retry_scheduled jobs (run_after in the future) and active
+        processing leases are not considered immediately due, preventing tight
+        reschedule loops while still letting the worker wake up when due.
+        """
+        now = datetime.now(timezone.utc)
+        due_retry = and_(
+            MediaBackfillJob.status.in_([STATE_PENDING, STATE_RETRY_SCHEDULED]),
+            or_(MediaBackfillJob.run_after.is_(None), MediaBackfillJob.run_after <= now),
+            or_(MediaBackfillJob.lease_until.is_(None), MediaBackfillJob.lease_until <= now),
+        )
+        stale_processing = and_(
+            MediaBackfillJob.status == STATE_PROCESSING,
+            or_(MediaBackfillJob.lease_until.is_(None), MediaBackfillJob.lease_until <= now),
+        )
         result = await self.session.execute(
-            select(MediaBackfillJob.id)
-            .where(
-                MediaBackfillJob.status.in_(
-                    [STATE_PENDING, STATE_PROCESSING, STATE_RETRY_SCHEDULED]
-                )
-            )
-            .limit(1)
+            select(MediaBackfillJob.id).where(or_(due_retry, stale_processing)).limit(1)
         )
         return result.scalar_one_or_none() is not None
 
@@ -399,20 +407,32 @@ class MediaBackfillService:
             return STATE_UNAVAILABLE
 
         media_type = media_info.get("media_type")
-        mime_type = media_info.get("mime_type") or ""
+        mime_type = normalize_mime(media_info.get("mime_type"))
         file_id = media_info["file_id"]
 
-        # Never download dangerous inline types (HTML/SVG execution risk).
+        # Never download dangerous active types (HTML/SVG/XML/executables).
         if mime_type in DANGEROUS_INLINE_MIMES:
             await self._mark_terminal(
                 job, STATE_UNAVAILABLE, f"unsafe media type not downloaded: {mime_type}"
             )
             return STATE_UNAVAILABLE
 
-        # Validate MIME type before downloading.
-        if not mime_type.startswith(DOWNLOADABLE_MIME_PREFIXES):
+        # Strict allowlist validation before downloading.
+        if not is_downloadable_mime(mime_type):
             await self._mark_terminal(
                 job, STATE_UNAVAILABLE, f"unsupported media type: {mime_type or media_type}"
+            )
+            return STATE_UNAVAILABLE
+
+        # Refuse oversized media before downloading anything to disk.
+        max_size_mb = get_effective_setting("media_max_size_mb")
+        max_bytes = max_size_mb * 1024 * 1024
+        size_hint = media_info.get("size_bytes")
+        if isinstance(size_hint, int) and size_hint > max_bytes:
+            await self._mark_terminal(
+                job,
+                STATE_UNAVAILABLE,
+                f"media exceeds size limit ({max_size_mb}MB)",
             )
             return STATE_UNAVAILABLE
 
@@ -461,12 +481,12 @@ class MediaBackfillService:
             raise
 
         size = dest.stat().st_size if dest.exists() else 0
-        if size > settings.media_max_size_mb * 1024 * 1024:
+        if size > max_bytes:
             dest.unlink(missing_ok=True)
             await self._mark_terminal(
                 job,
                 STATE_UNAVAILABLE,
-                f"media exceeds size limit ({settings.media_max_size_mb}MB)",
+                f"media exceeds size limit ({max_size_mb}MB)",
             )
             return STATE_UNAVAILABLE
 

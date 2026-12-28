@@ -169,7 +169,7 @@ TGFEED_URL=http://tgfeed:8080
 HTTPS_PROXY=
 
 # Security
-ENVIRONMENT=development   # or production
+ENVIRONMENT=production   # use production for any network-reachable deployment
 SESSION_COOKIE_SAMESITE=Lax  # Lax | None
 ```
 

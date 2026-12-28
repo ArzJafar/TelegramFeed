@@ -32,6 +32,7 @@ class PostMedia(Base):
             ["channel_id", "message_id"],
             ["posts.channel_id", "posts.message_id"],
             ondelete="CASCADE",
+            name="fk_post_media_post",
         ),
         UniqueConstraint(
             "channel_id", "message_id", "position", name="uq_post_media_post_position"
@@ -42,9 +43,11 @@ class PostMedia(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     channel_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     media_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("media.id", ondelete="CASCADE"), nullable=False
+        BigInteger,
+        ForeignKey("media.id", ondelete="CASCADE", name="fk_post_media_media"),
+        nullable=False,
     )
 
     post: Mapped["Post"] = relationship(back_populates="media_items")

@@ -1,30 +1,22 @@
 """Application settings endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_admin
 from app.core.db import get_db
 from app.schemas.settings import SettingOut, SettingUpdate
-from app.services.setting_service import SettingService
+from app.services.audit_service import record_audit
+from app.services.setting_service import (
+    ALLOWED_SETTING_KEYS,
+    SettingService,
+)
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-# Secret keys are never returned by the list endpoint (handled via the dedicated
-# Telegram setup endpoint instead).
-_SECRET_KEYS = {"api_id", "api_hash"}
-
-# Whitelist of configurable keys (example; MVP)
-ALLOWED_KEYS = {
-    "app_name",
-    "public_base_url",
-    "app_base_path",
-    "trusted_embed_origins",
-    "media_enabled",
-    "media_max_size_mb",
-    "sync_interval_seconds",
-    "sync_history_limit",
-}
+# Only runtime-applied settings are listed/editable. Secrets are managed by the
+# dedicated Telegram setup endpoint and are never returned here.
+ALLOWED_KEYS = ALLOWED_SETTING_KEYS
 
 
 @router.get("", response_model=list[SettingOut], tags=["settings"])
@@ -33,14 +25,18 @@ async def list_settings(
     current_user=Depends(require_admin),
 ):
     service = SettingService(session)
+    # Ensure documented runtime keys are materialised (idempotent; normally
+    # seeded at startup) so the admin UI always sees the effective defaults.
+    await service.seed_defaults()
     settings = await service.list_settings()
-    return [SettingOut.model_validate(s) for s in settings if s.key not in _SECRET_KEYS]
+    return [SettingOut.model_validate(s) for s in settings if s.key in ALLOWED_KEYS]
 
 
 @router.patch("/{key}", response_model=SettingOut, tags=["settings"])
 async def update_setting(
     key: str,
     payload: SettingUpdate,
+    request: Request,
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_admin),
 ):
@@ -50,5 +46,20 @@ async def update_setting(
             detail=f"Setting '{key}' is not configurable",
         )
     service = SettingService(session)
-    setting = await service.set(key, payload.value, payload.description)
+    try:
+        setting = await service.set(key, payload.value, payload.description)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from None
+    await service.refresh_runtime_settings()
+    ip = request.client.host if request.client is not None else None
+    await record_audit(
+        session,
+        action="settings.update",
+        user_id=current_user.id,
+        target=key,
+        meta={"value": setting.value},
+        ip_address=ip,
+    )
     return SettingOut.model_validate(setting)
